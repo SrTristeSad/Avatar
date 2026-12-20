@@ -8,51 +8,78 @@ extern float lineMode,lineTolerance,lineEyes,lineMouth;
 float lineMatch(vec3 c,vec3 k){return 1.0-smoothstep(lineTolerance*.25,lineTolerance,distance(c,k));}
 extern vec3 irisRight;
 extern vec4 eyeLeftBox,eyeRightBox;
-extern float eyeStyle,eyeShine,eyePupil,hetero;
+extern float eyeStyle,eyeStyleRight,eyeShine,eyePupil,hetero;
 extern float previewMode;
 float disk(vec2 p,vec2 center,vec2 radius){return 1.0-smoothstep(.85,1.0,length((p-center)/radius));}
-vec3 irisPattern(vec2 p,vec3 base){
- if(eyeStyle<.5)return base;
+vec3 irisPattern(vec2 p,vec3 base,float style){
+ if(style<.5)return base;
  float r=length(p); float ang=atan(p.y,p.x);
  vec3 q=mix(base*.38,mix(base,vec3(1),.48),smoothstep(-.85,.9,p.y));
- if(eyeStyle<1.5)q=mix(base*.65,base,smoothstep(-.8,.7,p.y));
- if(abs(eyeStyle-3.0)<.5 || abs(eyeStyle-6.0)<.5){float rays=pow(.5+.5*sin(ang*27.0+sin(ang*13.0)*2.0),5.0);q=mix(q,vec3(1),rays*smoothstep(.28,.6,r)*(1.0-smoothstep(.83,1.0,r))*.36);}
+ if(style<1.5)q=mix(base*.65,base,smoothstep(-.8,.7,p.y));
+ if(abs(style-3.0)<.5 || abs(style-6.0)<.5){float rays=pow(.5+.5*sin(ang*27.0+sin(ang*13.0)*2.0),5.0);q=mix(q,vec3(1),rays*smoothstep(.28,.6,r)*(1.0-smoothstep(.83,1.0,r))*.36);}
  q=mix(q,base*.22,smoothstep(.83,1.02,r)*.8);
- vec2 pr=vec2(eyePupil*.62,eyePupil*1.18);if(abs(eyeStyle-5.0)<.5)pr.x*=.28;
+ vec2 pr=vec2(eyePupil*.62,eyePupil*1.18);if(abs(style-5.0)<.5)pr.x*=.28;
  float pupil=disk(p,vec2(0,-.08),pr);q=mix(q,base*.09,pupil);
- if(abs(eyeStyle-4.0)<.5){vec2 a=abs(p-vec2(0,-.08));float star=1.0-smoothstep(.08,.11,min(a.x,a.y)+max(a.x,a.y)*.23);q=mix(q,mix(base,vec3(1),.8),star*(1.0-smoothstep(.4,.55,length(a))));}
- if(abs(eyeStyle-7.0)<.5){vec2 h=(p-vec2(0,-.05))*2.6;h.y=-h.y;float f=(dot(h,h)-1.0)*(dot(h,h)-1.0)*(dot(h,h)-1.0)-h.x*h.x*h.y*h.y*h.y;q=mix(q,mix(base,vec3(1),.75),1.0-smoothstep(-.04,.04,f));}
+ if(abs(style-4.0)<.5){vec2 a=abs(p-vec2(0,-.08));float star=1.0-smoothstep(.08,.11,min(a.x,a.y)+max(a.x,a.y)*.23);q=mix(q,mix(base,vec3(1),.8),star*(1.0-smoothstep(.4,.55,length(a))));}
+ if(abs(style-7.0)<.5){vec2 h=(p-vec2(0,-.05))*2.6;h.y=-h.y;float f=(dot(h,h)-1.0)*(dot(h,h)-1.0)*(dot(h,h)-1.0)-h.x*h.x*h.y*h.y*h.y;q=mix(q,mix(base,vec3(1),.75),1.0-smoothstep(-.04,.04,f));}
  float shine=max(disk(p,vec2(-.33,-.45),vec2(.23,.18)),disk(p,vec2(.37,.53),vec2(.10,.12)));
- if(abs(eyeStyle-6.0)<.5)shine=max(shine,max(disk(p,vec2(-.45,.48),vec2(.08)),disk(p,vec2(.45,-.24),vec2(.07))));
+ if(abs(style-6.0)<.5)shine=max(shine,max(disk(p,vec2(-.45,.48),vec2(.08)),disk(p,vec2(.45,-.24),vec2(.07))));
  // Original supernatural designs, independent of any existing anime character.
- if(eyeStyle>13.5){
+ if(style>21.5){
+  float legacyStyle=style-8.0;
+ if(legacyStyle>=13.5 && legacyStyle<21.5){
+ float rays=pow(.5+.5*cos(ang*32.0+r*4.0),4.0); float rim=smoothstep(.82,.98,r);
+ q=mix(base*.25,mix(base,vec3(1),.55),smoothstep(-.7,.85,p.y));
+ if(legacyStyle<14.5 || abs(legacyStyle-16.0)<.5 || abs(legacyStyle-18.0)<.5)q=mix(q,vec3(1),rays*smoothstep(.3,.6,r)*.48);
+ if(abs(legacyStyle-17.0)<.5){q=base*.32;shine*=.2;}
+ if(abs(legacyStyle-19.0)<.5)q=mix(base*.4,base,step(0.0,p.y));
+ if(abs(legacyStyle-20.0)<.5)pupil=disk(p,vec2(0),vec2(.09,.7));
+ if(abs(legacyStyle-21.0)<.5)pupil=disk(p,vec2(0),vec2(.48,.65));
+ q=mix(q,base*.12,max(pupil,rim*.75));
+ if(abs(legacyStyle-18.0)<.5){vec2 v=abs(p);q=mix(q,vec3(1),1.0-smoothstep(.04,.08,min(v.x,v.y)+max(v.x,v.y)*.22));}
+ if(legacyStyle<14.5 || abs(legacyStyle-21.0)<.5)shine=max(shine,disk(p,vec2(-.32,-.42),vec2(.31,.25)));
+ }
+ if(legacyStyle>=21.5){
+ vec3 ink=base*.08; q=base; float ring=1.0-smoothstep(.025,.055,abs(r-.62));float mark=0.0;
+ if(legacyStyle<22.5){mark=max(ring,disk(p,vec2(0),vec2(.17)));for(int j=0;j<3;j++){float a=float(j)*2.0944-1.57;vec2 v=vec2(cos(a),sin(a));mark=max(mark,disk(p,v*.62,vec2(.14)));mark=max(mark,disk(p,v*.68+vec2(-v.y,v.x)*.11,vec2(.08)));}}
+ else if(legacyStyle<24.5){float blades=1.0-smoothstep(.16,.29,abs(sin(ang*1.5+r*2.4)));mark=max(disk(p,vec2(0),vec2(.22)),blades*smoothstep(.15,.35,r));if(legacyStyle>23.5)mark=max(mark,ring);}
+ else if(legacyStyle<25.5){mark=1.0-smoothstep(.08,.20,abs(sin(r*15.7)));}
+ else if(legacyStyle<26.5){q=mix(base,vec3(1),.78);mark=ring*.15;ink=base;}
+ else if(legacyStyle<27.5){q=mix(base,vec3(1),.45+.35*cos(ang*12.0));mark=ring*.4;}
+ else if(legacyStyle<28.5){mark=disk(p,vec2(0),vec2(.65,.13));}
+ else if(legacyStyle<29.5){mark=disk(p,vec2(0),vec2(.12,.72));}
+ else {mark=max(disk(p,vec2(0),vec2(.65,.12)),disk(p,vec2(0),vec2(.12,.65)));}
+ q=mix(q,ink,max(mark,smoothstep(.88,1.0,r)*.8));shine*=.35;
+ }
+
+ }else if(style>13.5){
   vec3 ink=base*.12; vec3 glow=mix(base,vec3(1),.73);
   float rim=1.0-smoothstep(.025,.05,abs(r-.86));
   q=mix(q,ink,rim*.85);
-  if(eyeStyle<14.5){ // Eclipse: a luminous asymmetric crescent
+  if(style<14.5){ // Eclipse: a luminous asymmetric crescent
    float crescent=disk(p,vec2(0),vec2(.76))*(1.0-disk(p,vec2(.27,-.12),vec2(.68)));
    q=mix(base*.28,glow,crescent*.92);
-  }else if(eyeStyle<15.5){ // Vortex: three flowing energy ribbons
+  }else if(style<15.5){ // Vortex: three flowing energy ribbons
    float wave=pow(.5+.5*cos(ang*3.0-r*13.0),8.0);
    q=mix(base*.28,glow,wave*smoothstep(.23,.42,r)*(1.0-smoothstep(.83,.99,r)));
-  }else if(eyeStyle<16.5){ // Astral seal: four angular marks and an outer orbit
+  }else if(style<16.5){ // Astral seal: four angular marks and an outer orbit
    float sector=abs(sin(ang*2.0+.36));
    float mark=(1.0-smoothstep(.12,.27,sector))*(1.0-smoothstep(.05,.16,abs(r-.63)));
    q=mix(q,ink,mark*.95);q=mix(q,glow,rim*.68);
-  }else if(eyeStyle<17.5){ // Oracle: angular triangular light
+  }else if(style<17.5){ // Oracle: angular triangular light
    float edge=abs(r-(.52+.14*cos(ang*3.0)));
    q=mix(base*.36,glow,(1.0-smoothstep(.025,.085,edge))*.95);
    q=mix(q,ink,smoothstep(.86,1.0,r));
-  }else if(eyeStyle<18.5){ // Spectral rift: paired split highlights
+  }else if(style<18.5){ // Spectral rift: paired split highlights
    float slit=exp(-abs(p.x-.13*sin(p.y*8.0))*20.0);
    float side=pow(.5+.5*cos(ang*6.0+r*4.0),6.0);
    q=mix(base*.25,glow,max(slit*.8,side*.35));
    pupil=disk(p,vec2(0,-.05),vec2(eyePupil*.23,eyePupil*1.18));
-  }else if(eyeStyle<19.5){ // Prism: asymmetrically lit radial facets
+  }else if(style<19.5){ // Prism: asymmetrically lit radial facets
    float facet=floor((ang+3.141593)/.698132);
    float tone=.30+.62*fract(facet*.618033+r*.25);
    q=mix(base*.22,glow,tone);
-  }else if(eyeStyle<20.5){ // Rune orbit: segmented radial marks
+  }else if(style<20.5){ // Rune orbit: segmented radial marks
    float rune=pow(max(0.0,cos(ang*7.0+.4)),14.0)*(1.0-smoothstep(.035,.12,abs(r-.68)));
    float inner=1.0-smoothstep(.02,.045,abs(r-(.39+.045*sin(ang*3.0))));
    q=mix(base*.35,glow,max(rune,inner*.75));
@@ -61,12 +88,12 @@ vec3 irisPattern(vec2 p,vec3 base){
    q=mix(base*.28,mix(base,vec3(.4,.95,.85),.6),band);
   }
   q=mix(q,ink,pupil);
- }else if(eyeStyle>7.5){
- if(eyeStyle<8.5) q=mix(base*.15,base,smoothstep(.1,.95,r));
- else if(eyeStyle<9.5) q=mix(base*.25,mix(base,vec3(.95,.65,1),.55),.5+.5*sin(ang*5.0+r*9.0));
- else if(eyeStyle<10.5) q=mix(base*.2,base,smoothstep(.05,.12,abs(r-.65)));
- else if(eyeStyle<11.5) q=mix(base,vec3(1,.75,.35),smoothstep(.1,.9,p.y));
- else if(eyeStyle<12.5) q=mix(base*.3,vec3(.85,.95,1),pow(max(0.0,1.0-r),2.0));
+ }else if(style>7.5){
+ if(style<8.5) q=mix(base*.15,base,smoothstep(.1,.95,r));
+ else if(style<9.5) q=mix(base*.25,mix(base,vec3(.95,.65,1),.55),.5+.5*sin(ang*5.0+r*9.0));
+ else if(style<10.5) q=mix(base*.2,base,smoothstep(.05,.12,abs(r-.65)));
+ else if(style<11.5) q=mix(base,vec3(1,.75,.35),smoothstep(.1,.9,p.y));
+ else if(style<12.5) q=mix(base*.3,vec3(.85,.95,1),pow(max(0.0,1.0-r),2.0));
  else q=mix(base*.2,base,.5+.5*cos(r*22.0));
  q=mix(q,base*.06,pupil);
  }
@@ -75,7 +102,7 @@ vec3 irisPattern(vec2 p,vec3 base){
 vec3 animeIris(vec2 uv,vec3 base){
  bool right=uv.x>faceCenter.x; vec4 b=right?eyeRightBox:eyeLeftBox;
  if(right && hetero>.5)base=irisRight;
- return irisPattern((uv-b.xy)/max(b.zw,vec2(.0001)),base);
+ return irisPattern((uv-b.xy)/max(b.zw,vec2(.0001)),base,right && hetero>.5?eyeStyleRight:eyeStyle);
 }
 // Original thumbnail drawn by the same iris renderer as the character.
 vec4 irisPreview(vec2 uv){
@@ -85,10 +112,12 @@ vec4 irisPreview(vec2 uv){
  float r=length(p/vec2(.42,.85));
  vec3 white=mix(vec3(.7,.73,.82),vec3(.98,.96,1),smoothstep(-.55,.55,p.y));
  float alpha=1.0-smoothstep(.94,1.0,r);
- vec3 q=mix(white,irisPattern(p/vec2(.42,.85),iris),alpha);
+ vec3 q=mix(white,irisPattern(p/vec2(.42,.85),iris,eyeStyle),alpha);
  return vec4(q,shape);
 }
 extern Image normals;
+extern vec4 partBox;
+extern float hasNormal,volume;
 extern vec3 lightDir;
 extern float strength,blush,spread;
 extern float gloss,cel,warmth;
@@ -159,15 +188,42 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  else if(kind==4){q=change(q,c,vec3(0,0,1),brow);q=change(q,c,vec3(1),brow);}
  else if(kind==5){material=max(max(mask(c,vec3(1,1,0)),mask(c,vec3(1,0,1))),max(mask(c,vec3(0,1,1)),mask(c,vec3(1,.502,0))));q=change(q,c,vec3(1,1,0),primary);q=change(q,c,vec3(1,0,1),secondary);q=change(q,c,vec3(0,1,1),third);q=change(q,c,vec3(1,.502,0),accessory);}
  else if(kind==6)q=change(q,c,vec3(.502),vec3(1));
- if(material>0.0){vec3 n=normalize(Texel(normals,uv).rgb*2.0-1.0);if(kind==1 && uv.y<faceCenter.y+faceHalf.y*.76){vec2 v=(uv-faceCenter)/faceHalf;vec3 face=normalize(vec3(v,sqrt(max(.08,1.0-dot(v,v)))));n=mix(n,face,1.0-smoothstep(faceCenter.y+faceHalf.y*.51,faceCenter.y+faceHalf.y*.76,uv.y));}float l=dot(n,normalize(lightDir));float s=smoothstep(.15,.85,1.0-l)*strength*.48*material;q=mix(q,q*vec3(.76,.65,.88),s);q=mix(q,vec3(1),max(l-.55,0.0)*strength*.12*material);}
- if(kind==1){vec2 center=faceCenter+vec2(0,faceHalf.y*.35);vec2 offset=vec2(faceHalf.x*.32,0);float scale=fullBody>.5?.64:1.0;vec2 a=(uv-center+offset)/vec2(spread,spread*.72)/scale;vec2 b=(uv-center-offset)/vec2(spread,spread*.72)/scale;float f=max(exp(-dot(a,a)*2.5),exp(-dot(b,b)*2.5));q=mix(q,blushColor,f*blush*material*.7);}
+ // Approximate rounded surfaces if a part has no supplied normal map.
+ // All dyeable pieces can now respond to direction in both portrait and full-body.
  if(material>0.0){
- vec2 pos=(uv-(faceCenter-faceHalf*.38))/faceHalf;
- float highlight=exp(-dot(pos,pos)*3.0);
- q=mix(q,vec3(1),highlight*gloss*.28*material);
- float shade=smoothstep(.49,.51,uv.y+uv.x*.18);
- q=mix(q,q*.72,shade*cel*.55*material);
- q=mix(q,q*(warmth>0.0?vec3(1.0,.88,.76):vec3(.78,.9,1.0)),abs(warmth)*.45*material);
+  vec2 localP=(uv-partBox.xy)/max(partBox.zw,vec2(.04));
+  vec2 v=clamp(localP,vec2(-1),vec2(1))*.92;
+  vec3 roundN=normalize(vec3(v,sqrt(max(.12,1.0-dot(v,v)))));
+  vec3 n=roundN;
+  if(hasNormal>.5){
+   vec3 mapN=Texel(normals,uv).rgb*2.0-1.0;
+   if(length(mapN)>.05)n=normalize(mix(roundN,normalize(mapN),.78));
+  }
+  if(kind==1 && uv.y<faceCenter.y+faceHalf.y*.76){
+   vec2 fv=clamp((uv-faceCenter)/faceHalf,vec2(-1),vec2(1))*.94;
+   vec3 face=normalize(vec3(fv,sqrt(max(.12,1.0-dot(fv,fv)))));
+   n=mix(n,face,1.0-smoothstep(faceCenter.y+faceHalf.y*.51,faceCenter.y+faceHalf.y*.76,uv.y));
+  }
+  n=normalize(mix(vec3(0,0,1),n,clamp(volume,0.0,1.0)));
+  vec3 light=normalize(lightDir+vec3(0,0,.0001));
+  float diffuse=max(0.0,dot(n,light));
+  float shade=(1.0-diffuse)*strength*.68*material;
+  q=mix(q,q*vec3(.60,.53,.72),shade);
+  q=mix(q,vec3(1),smoothstep(.45,1.0,diffuse)*strength*.23*material);
+  vec3 halfLight=normalize(light+vec3(0,0,1));
+  float spec=pow(max(0.0,dot(n,halfLight)),8.0);
+  q=mix(q,vec3(1),gloss*(.09+.42*spec)*material);
+  float celBand=1.0-smoothstep(.50,.54,diffuse);
+  q=mix(q,q*vec3(.65,.62,.78),celBand*cel*.78*material);
+  q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.68*material);
+ }
+ if(kind==1){
+  vec2 center=faceCenter+vec2(0,faceHalf.y*(fullBody>.5?.19:.35));
+  vec2 offset=vec2(faceHalf.x*.32,0);float scale=fullBody>.5?.64:1.0;
+  vec2 a=(uv-center+offset)/vec2(spread,spread*.72)/scale;
+  vec2 b=(uv-center-offset)/vec2(spread,spread*.72)/scale;
+  float f=max(exp(-dot(a,a)*2.0),exp(-dot(b,b)*2.0));
+  q=mix(q,blushColor,f*blush*material*.88);
  }
  if(lineMode>.5 && (linePart!=5 || lineEyes>.5) && (linePart!=7 || lineMouth>.5)){
   float m=max(lineMatch(c,vec3(11,1,16)/255.0),lineMatch(c,vec3(46,0,6)/255.0));

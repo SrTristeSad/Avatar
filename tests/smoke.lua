@@ -3,6 +3,7 @@ unpack=unpack or table.unpack
 math.atan2=math.atan2 or function(y,x) return math.atan(y,x) end
 local fs,draws,uniforms={}, {}, {}
 local mx,my=0,0
+local labels={}
 local windowWidth,windowHeight=1200,850
 local function obj(path)
  return setmetatable({path=path}, {__index=function(_,k)
@@ -17,8 +18,9 @@ local G=setmetatable({
  newShader=function()return shader end,newCanvas=function()return canvas end,
  newImage=function(path)return obj(path)end,newFont=function()return obj()end,
  getDimensions=function()return windowWidth,windowHeight end,getWidth=function()return windowWidth end,
+ printf=function(t,x,y,w)labels[#labels+1]={text=t,x=x+w/2,y=y+8} end,
  draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
-  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight}
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,lineMode=uniforms.lineMode,hasNormal=uniforms.hasNormal}
  end end,
 },{__index=function()return function()end end})
 local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
@@ -39,8 +41,12 @@ love={graphics=G, image={newImageData=function()return obj()end},
  math={random=math.random,newRandomGenerator=function()return {random=function()return .5 end}end},
  system={openURL=function()end}}
 dofile('main.lua')
-local function frame()draws={};love.draw()end
+local function frame()draws={};labels={};love.draw()end
 local function click(x,y)mx,my=x,y;love.mousepressed(x,y,1);love.mousereleased(x,y,1);frame()end
+local function clickLabel(prefix)
+ for _,l in ipairs(labels) do if l.text:sub(1,#prefix)==prefix and l.y>=15 and l.y<=windowHeight-84 then click(l.x,l.y);return end end
+ error('Visible control missing: '..prefix)
+end
 local function has(part,mode)
  for i,d in ipairs(draws) do if d.path:find('/'..part..'/',1,true) and d.path:find('/'..mode..'/',1,true) then return i,d end end
 end
@@ -64,25 +70,36 @@ click(280,30)
 assert(has('corpos','Retrato') and has('cabelos/atras','Retrato'))
 click(450,814) -- Restore last full mode
 assert(has('corpos','corpo_inteiro'))
--- Dedicated eyes tab: choose an original supernatural style (opens iris shape).
-click(1055,30);click(995,225)
+-- Dedicated eyes tab: choose fantasy style, then independent ninja style.
+click(1055,30);clickLabel('Fantasia');clickLabel('Vortice')
 local _,eye=has('olhos','corpo_inteiro')
 assert(eye and eye.eyeStyle==15 and eye.path:find('004.png',1,true))
--- Right eye custom HEX is independently enabled, then persists on export.
-click(1050,490);love.textinput('AABBCC');frame()
+clickLabel('Olho direito');clickLabel('Ninja');clickLabel('Sharingan')
+_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15 and eye.eyeStyleRight==30 and eye.hetero==1)
+clickLabel('Usar cor sugerida');clickLabel('Direito  #');love.textinput('AABBCC');frame()
 _,eye=has('olhos','corpo_inteiro')
 assert(eye and eye.hetero==1 and math.abs(eye.irisRight[1]-170/255)<.001)
 click(300,814)
-assert(written['ultimo.txt']:find('eyeStyle=15',1,true) and written['ultimo.txt']:find('irisRight=AABBCC',1,true))
--- Separate mode state; switching back restores the chosen style.
+assert(written['ultimo.txt']:find('eyeStyle=15',1,true) and written['ultimo.txt']:find('eyeStyleRight=30',1,true) and written['ultimo.txt']:find('irisRight=AABBCC',1,true))
 click(280,30);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==2)
-click(400,30);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15)
--- Classic gallery and old styles are still accessible.
-click(1000,174);click(910,225);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
--- Narrow window and scroll: clipped gallery tiles cannot intercept header tabs.
+click(400,30);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15 and eye.eyeStyleRight==30)
+clickLabel('Principal / ambos');clickLabel('Classicos');clickLabel('Plano');_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
+-- Reorganised effects can be enabled, disabled without losing values, and reset.
+click(1145,30);clickLabel('Suave');local _,body=has('corpos','corpo_inteiro')
+assert(body and body.strength==.65 and body.gloss==.35 and body.hasNormal==0)
+clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0)
+clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.65)
+clickLabel('Cartoon');_,body=has('corpos','corpo_inteiro');assert(body and body.cel==.85)
+clickLabel('Pele');clickLabel('Sortear distribuicao');click(300,814);assert(written['ultimo.txt']:find('freckles=28',1,true))
+clickLabel('Contornos');clickLabel('Cor unica');_,body=has('corpos','corpo_inteiro');assert(body and body.lineMode==1)
+clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
+clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)
+-- Legacy 09/10 style IDs are remapped and independent styles restored.
+written['ultimo.txt']='part1=1\npart5=4\neyeStyle=22\neyeStyleRight=25\nhetero=1'
+click(450,814);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==30 and eye.eyeStyleRight==33 and eye.hetero==1)
 windowWidth,windowHeight=900,650;frame();mx,my=700,400;love.wheelmoved(0,-50);frame()
 click(864,30);click(735,30);windowWidth,windowHeight=1200,850;frame()
-print('PASS: eye gallery, original style selection, iris visibility, independent colour and save/restore')
+print('PASS: legacy iris restoration, independent styles, reorganised effect presets, comparison and reset')
 -- Verify empty package doesn't crash on opening or exporting.
 for k in pairs(fs) do fs[k]=nil end
 love.load();frame();assert(#draws==0)

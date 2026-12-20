@@ -86,10 +86,10 @@ def sample(uv):
 setu('previewMode',1.0);setu('iris',(.75,.2,.5));setu('eyeShine',.85);setu('eyePupil',.48)
 points=[(.5+x*.21,.5+y*.425) for x in (-.75,-.45,-.25,-.12,0,.12,.25,.45,.75) for y in (-.75,-.48,-.24,-.08,.12,.3,.48,.75) if x*x+y*y<.9]
 signatures={}
-for style in range(22):
+for style in range(39):
  setu('eyeStyle',float(style))
  signatures[style]=tuple(sample(uv) for uv in points)
-assert len(set(signatures.values()))==22, [(a,b) for a in signatures for b in signatures if a<b and signatures[a]==signatures[b]]
+assert len(set(signatures.values()))==39, [(a,b) for a in signatures for b in signatures if a<b and signatures[a]==signatures[b]]
 assert sample((0.01,.01))[3]<10 and sample((.5,.5))[3]>245, 'Preview silhouette alpha'
 # Verify the same shader applies independent colours to actual cyan eye artwork.
 setu('previewMode',0.0);setu('kind',3);setu('eyeStyle',0.0)
@@ -99,6 +99,31 @@ pix=(C.c_ubyte*4)(0,255,255,255)
 fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
 left,right=sample((.25,.5)),sample((.75,.5))
 assert left[2]>left[0] and right[0]>right[2],(left,right)
-setu('eyeStyle',16.0)
+setu('eyeStyle',16.0);setu('eyeStyleRight',33.0)
 assert len({sample((.25+x*.15,.5+y*.2)) for x in (-.5,0,.5) for y in (-.5,0,.5)})>2
-print('PASS: 22 distinct shader preview signatures, transparent eye shape, original visible iris rendering and heterochromia')
+print('PASS: 39 distinct shader preview signatures, transparent eye shape, original visible iris rendering and heterochromia')
+
+# Effects must visibly change actual material pixels, including the no-normal-map path.
+setu('hetero',0.0);setu('kind',1);setu('fullBody',1.0)
+setu('partBox',(.455,.529,.184,.411));setu('volume',.8);setu('hasNormal',0.0)
+setu('faceCenter',(.455,.25));setu('faceHalf',(.15,.145));setu('skin',(.8,.56,.43))
+setu('lightDir',(-.8,-.4,.6));setu('strength',0.0)
+pix=(C.c_ubyte*4)(255,255,255,255)
+fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
+uv=(.56,.31)
+base=sample(uv)
+setu('strength',1.0); lit=sample(uv)
+setu('lightDir',(.8,.4,.6)); other=sample(uv)
+assert sum(abs(a-b) for a,b in zip(base,lit))>12 and sum(abs(a-b) for a,b in zip(lit,other))>20,(base,lit,other)
+setu('volume',0.0); flat=sample(uv);assert flat!=other
+setu('strength',0.0);setu('volume',.8)
+setu('gloss',1.0);gloss=sample(uv);assert gloss!=base;setu('gloss',0.0)
+setu('warmth',1.0);warm=sample(uv);assert warm[2]<base[2]-10;setu('warmth',0.0)
+setu('lightDir',(-.8,-.4,.6));setu('cel',1.0);cel=sample(uv);assert cel!=base;setu('cel',0.0)
+setu('blushColor',(.92,.12,.25));setu('spread',.065)
+cheek=(.455+.15*.32,.25+.145*.19);bare=sample(cheek);setu('blush',1.0);rouge=sample(cheek)
+assert rouge[1]<bare[1]-20;setu('blush',0.0)
+# Existing artwork colours remain fixed even with all finishing effects enabled.
+setu('strength',1.0);setu('gloss',1.0);setu('warmth',1.0);setu('cel',1.0)
+check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
+print('PASS: directional light without a normal map, volume, shine, cartoon shadow, warmth, blush and fixed artwork colours')

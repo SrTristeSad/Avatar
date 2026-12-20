@@ -216,7 +216,7 @@ float grain(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float texturePattern(vec2 uv){
  vec2 p=uv*2000.0/max(textureScale,.5);
  float noise=grain(floor(p*.5))-.5;
- if(kind==5 || kind==7){
+ if(kind==5 || kind==7 || kind==8){
   if(textureStyle<1.5)return sin(p.x*1.2)*sin(p.y*1.2)*.65+noise*.35;
   if(textureStyle<2.5)return sin((p.x+p.y)*1.1)*.52+sin((p.x-p.y)*.40)*.22+noise*.26;
   if(textureStyle<3.5)return sin(p.y*.62+sin(p.x*.8)*1.4)*.72+noise*.28;
@@ -256,14 +256,14 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
   bool fixedMetal=fold<.5 && chroma<.045 && c.r>.20 && c.r<.94;
   if(fixedRed || fixedMetal)return p*color;
  }
- if(kind==1 || kind==2 || kind==5 || (fullBody>.5 && (kind==7 || kind==8)))q=materialPaint(c,material);
+ if(kind==1 || kind==2 || kind==5 || kind==7 || kind==8)q=materialPaint(c,material);
  else if(kind==3){float m=max(mask(c,vec3(0,1,1)),coverage(c,vec3(0,1,1)));q=change(q,c,vec3(.502),vec3(1));q=clamp(q+m*(animeIris(uv,iris)-vec3(0,1,1)),0.0,1.0);}
  else if(kind==4){q=change(q,c,vec3(0,0,1),brow);q=change(q,c,vec3(1),brow);}
  else if(kind==6)q=change(q,c,vec3(.502),vec3(1));
  // The finish is a flat colour overlay, clipped to the original dye.
  if(material>0.0){
   float weight=smoothstep(.10,.85,material);
-  if(textureStyle>.5 && textureAmount>0.0 && (kind==1 || kind==2 || kind==5 || kind==7)){
+  if(textureStyle>.5 && textureAmount>0.0 && (kind==1 || kind==2 || kind==5 || kind==7 || kind==8)){
    float hairOnly=kind==2?smoothstep(.02,.2,c.r-max(c.g,c.b)):1.0;
    q=clamp(q*(1.0+texturePattern(uv)*textureAmount*.24*weight*hairOnly),0.0,1.0);
   }
@@ -281,6 +281,8 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
    // Thin hand-drawn contact near existing seams and folds.
    float seam=inkAt(tex,uv-dir*width*.13)*(.12*max(strength,cel));
    shadow=max(shadow,seam);
+   bool faceZone=kind==1 && uv.y<faceCenter.y+faceHalf.y*.95;
+   if(faceZone)shadow=0.0;
    vec2 castShift=dir*width*(.55+lightDir.z*.60);
    float projected=0.0;
    if(castHair>.5)projected=max(projected,projectedBand(hairCaster,uv,castShift));
@@ -289,7 +291,7 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
    shadow=max(shadow,smoothstep(.35,.75,projected)*castStrength*.75);
    q=mix(q,q*shadowColor,clamp(shadow*weight*partShadow,0.0,.85));
    // Thin directional highlight drawn like a separate stroke.
-   float rim=edgeBand(tex,uv,-dir*width*.22);
+   float rim=faceZone?0.0:edgeBand(tex,uv,-dir*width*.22);
    q=mix(q,vec3(1),rim*gloss*.22*weight*partRim*(1.0-shadow*partShadow));
   }
   q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.56*weight);

@@ -110,14 +110,14 @@ setu('faceCenter',(.455,.25));setu('faceHalf',(.15,.145));setu('skin',(.8,.56,.4
 setu('lightDir',(-.8,-.4,.6));setu('strength',0.0)
 pix=(C.c_ubyte*4)(255,255,255,255)
 fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
-uv=(.989,.31)
+uv=(.989,.8)
 base=sample(uv)
 setu('strength',1.0); lit=sample(uv)
 setu('lightDir',(.8,.4,.6)); other=sample(uv)
 assert sum(abs(a-b) for a,b in zip(base,lit))>12 and sum(abs(a-b) for a,b in zip(lit,other))>20,(base,lit,other)
 setu('lightDir',(-.8,-.4,.6));setu('volume',0.0); flat=sample(uv);assert flat!=lit
 setu('strength',0.0);setu('volume',.8)
-setu('lightDir',(.8,.4,.6));setu('gloss',1.0);gloss=sample((.999,.31));assert gloss!=base;setu('gloss',0.0)
+setu('lightDir',(.8,.4,.6));setu('gloss',1.0);gloss=sample((.999,.8));assert gloss!=base;setu('gloss',0.0)
 setu('warmth',1.0);warm=sample(uv);assert warm[2]<base[2]-10;setu('warmth',0.0)
 setu('lightDir',(-.8,-.4,.6));setu('cel',1.0);cel=sample(uv);assert cel!=base;setu('cel',0.0)
 setu('blushColor',(.92,.12,.25));setu('spread',.065)
@@ -145,7 +145,7 @@ setu('fullBody',1.0);setu('linePart',1.0);setu('kind',1);setu('volume',0.0)
 setu('lightDir',(-.8,-.4,.6));setu('cel',0.0)
 pix=(C.c_ubyte*4)(255,255,255,255)
 fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
-base=sample((.998,.31));setu('cel',1.0);shadow=sample((.998,.31))
+base=sample((.998,.8));setu('cel',1.0);shadow=sample((.998,.8))
 assert sum(a-b for a,b in zip(base,shadow))>25,(base,shadow)
 print('PASS: sampled portrait/full-body outlines, protected colours and shadow independent of light intensity and volume')
 
@@ -188,3 +188,8 @@ assert sum(after[:3])-sum(before[:3])>25,(before,after)
 assert sample((.7,.5))==center
 setu('lightDir',(-1.,0.,.5));setu('partShadow',0.0);assert sample((.505,.5))==after
 print('PASS: flat illustration interior; directional cast shadow between separate 2D silhouettes')
+
+# Face and jaw stay flat when no other layer actually casts a shadow.
+setu('castHair',0.0);setu('castStrength',0.0);setu('partShadow',1.0);setu('strength',1.0);setu('cel',1.0);setu('gloss',1.0)
+face=sample((.998,.25));setu('strength',0.0);setu('cel',0.0);setu('gloss',0.0);assert face==sample((.998,.25)), 'Face contour must not create a band'
+print('PASS: no artificial jaw contour shadow')

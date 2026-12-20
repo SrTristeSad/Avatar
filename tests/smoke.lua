@@ -13,7 +13,7 @@ local function obj(path)
 end
 local shader={send=function(_,k,v)uniforms[k]=v end,hasUniform=function()return true end}
 local canvas=obj('canvas')
-canvas.newImageData=function()return obj()end
+canvas.newImageData=function()local d=obj();d.encode=function()local f=obj();f.getString=function()return 'PNG' end;return f end;return d end
 local G=setmetatable({
  newShader=function()return shader end,newCanvas=function()return canvas end,
  newImage=function(path)return obj(path)end,newFont=function()return obj()end,
@@ -32,10 +32,23 @@ for mode, values in pairs(counts) do
   for j=1,values[i] do fs[dir][j]=string.format('%03d.png',j) end
  end
 end
-local written={}
+local written,external={},{}
+local counter=0
+package.loaded.export={
+ valid=function(p)return type(p)=='string' and p:sub(1,1)=='/' end,
+ check=function(p)return p=='/custom avatars' or p=='/project' end,
+ choose=function()return '/custom avatars' end,
+ url=function(p)return 'file://'..p end,
+ read=function(p)return external[p] end,
+ save=function(dir,stamp,png,project)
+  counter=counter+1;local base=dir..'/avatar_test'..counter
+  external[base..'.png']=png;external[base..'.txt']=project;return base..'.png',base..'.txt'
+ end
+}
+local function project()return external[written['last-export.txt']] end
 love={graphics=G, image={newImageData=function()return obj()end},
  filesystem={getInfo=function(p)return fs[p] and {} end,getDirectoryItems=function(p)return fs[p] or {} end,
-  createDirectory=function()end,write=function(p,x)written[p]=x end,read=function(p)return written[p] end,getSaveDirectory=function()return '.' end},
+  createDirectory=function()end,write=function(p,x)written[p]=x end,read=function(p)return written[p] end,getSource=function()return '/project' end,getSaveDirectory=function()return '/internal' end},
  mouse={getPosition=function()return mx,my end,getX=function()return mx end},
  keyboard={setTextInput=function()end,isDown=function()return false end},
  math={random=math.random,newRandomGenerator=function()return {random=function()return .5 end}end},
@@ -52,24 +65,27 @@ local function has(part,mode)
 end
 love.load();frame()
 assert(has('corpos','Retrato') and not has('corpos','corpo_inteiro'))
-click(1155,65+43) -- layered hair
+click(1155,65+43);click(1155,65+2*43);click(1155,65+2*43) -- independent back 1 / front 2
 local back=has('cabelos/atras','Retrato')
 assert(back and has('corpos','Retrato')<back and back<has('cabelos/frente','Retrato'))
 click(400,30)
 assert(has('corpos','corpo_inteiro') and has('calcados','corpo_inteiro'))
 assert(not has('corpos','Retrato'))
-click(1155,65+43) -- layered hair in full-body mode
+click(1155,65+43);click(1155,65+2*43);click(1155,65+2*43) -- independent back 1 / front 2
 local fullBack=has('cabelos/atras','corpo_inteiro')
 assert(fullBack and has('corpos','corpo_inteiro')<fullBack and fullBack<has('cabelos/frente','corpo_inteiro'))
+local _,backAsset=has('cabelos/atras','corpo_inteiro');local _,frontAsset=has('cabelos/frente','corpo_inteiro');assert(backAsset.path:find('001.png',1,true) and frontAsset.path:find('002.png',1,true))
 local _,shoe=has('calcados','corpo_inteiro')
 assert(shoe.kind==7 and shoe.full==1)
 assert(math.abs(shoe.primary[1]-0xC2/255)<.001)
+click(740,814);clickLabel('Escolher pasta');clickLabel('Confirmar pasta');assert(written['export-folder.txt']=='/custom avatars')
 click(300,814) -- Save PNG/project
-assert(written['ultimo.txt']:find('mode=corpo_inteiro',1,true))
+assert(project():find('mode=corpo_inteiro',1,true) and project():find('part2=1',1,true) and project():find('part3=2',1,true))
+assert(written['last-export.txt']:find('/custom avatars/',1,true) and not written['ultimo.txt'])
 click(280,30)
 assert(has('corpos','Retrato') and has('cabelos/atras','Retrato'))
 click(450,814) -- Restore last full mode
-assert(has('corpos','corpo_inteiro'))
+assert(has('corpos','corpo_inteiro'));local _,restoredFront=has('cabelos/frente','corpo_inteiro');assert(restoredFront.path:find('002.png',1,true))
 -- Dedicated eyes tab: choose fantasy style, then independent ninja style.
 click(1055,30);clickLabel('Alternativo');local _,shape=has('olhos','corpo_inteiro');assert(shape.path:find('005.png',1,true));clickLabel('Fechados');clickLabel('Iris');clickLabel('Fantasia');clickLabel('Vortice')
 local _,eye=has('olhos','corpo_inteiro')
@@ -80,7 +96,7 @@ clickLabel('Ajustes');clickLabel('Usar cor sugerida');clickLabel('Direito  #');l
 _,eye=has('olhos','corpo_inteiro')
 assert(eye and eye.hetero==1 and math.abs(eye.irisRight[1]-170/255)<.001)
 click(300,814)
-assert(written['ultimo.txt']:find('eyeStyle=15',1,true) and written['ultimo.txt']:find('eyeStyleRight=30',1,true) and written['ultimo.txt']:find('irisRight=AABBCC',1,true))
+assert(project():find('eyeStyle=15',1,true) and project():find('eyeStyleRight=30',1,true) and project():find('irisRight=AABBCC',1,true))
 click(280,30);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==2)
 click(400,30);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15 and eye.eyeStyleRight==30)
 clickLabel('Iris');clickLabel('Principal / ambos');clickLabel('Classicos');clickLabel('Plano');_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
@@ -90,30 +106,30 @@ assert(body and body.strength==.65 and body.gloss==.35 and body.castStrength==.4
 clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0)
 clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.65)
 clickLabel('Cartoon');_,body=has('corpos','corpo_inteiro');assert(body and body.cel==.85)
-clickLabel('Pele');clickLabel('Sortear distribuicao');click(300,814);assert(written['ultimo.txt']:find('freckles=28',1,true))
+clickLabel('Pele');clickLabel('Sortear distribuicao');click(300,814);assert(project():find('freckles=28',1,true))
 clickLabel('Contornos');clickLabel('Cor unica');_,body=has('corpos','corpo_inteiro');assert(body and body.lineMode==1)
 clickLabel('Cor da peca');clickLabel('Sem efeitos');clickLabel('Cor do contorno');love.textinput('18A040');frame()
 _,body=has('corpos','corpo_inteiro');assert(body.lineMode==1 and math.abs(body.lineColor[2]-160/255)<.001)
 clickLabel('Texturas');clickLabel('Jeans');local _,cloth=has('roupas/completas','corpo_inteiro');assert(cloth.textureStyle==2)
-click(880,30);click(1155,65+7*43);local _,second=has('roupas/completas','corpo_inteiro');assert(second and second.textureStyle==0 and second.path:find('002.png',1,true))
+click(880,30);click(1155,65+8*43);local _,second=has('roupas/completas','corpo_inteiro');assert(second and second.textureStyle==0 and second.path:find('002.png',1,true))
 click(1145,30);clickLabel('Cetim');_,second=has('roupas/completas','corpo_inteiro');assert(second.textureStyle==4)
-click(880,30);click(1040,65+7*43);_,cloth=has('roupas/completas','corpo_inteiro');assert(cloth and cloth.textureStyle==2 and cloth.path:find('001.png',1,true))
+click(880,30);click(1040,65+8*43);_,cloth=has('roupas/completas','corpo_inteiro');assert(cloth and cloth.textureStyle==2 and cloth.path:find('001.png',1,true))
 click(1145,30)
-click(1016,251);clickLabel('Grao fino');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
-clickLabel('Cabelo');clickLabel('Mechas curvas');local _,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2)
+clickLabel('Rosto');clickLabel('Corpo / pele');clickLabel('Grao fino');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
+clickLabel('Cabelos');clickLabel('Cabelo frente');clickLabel('Mechas curvas');local _,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2);local _,back=has('cabelos/atras','corpo_inteiro');assert(back.textureStyle==0);clickLabel('Cabelo atras');clickLabel('Fios desenhados');_,back=has('cabelos/atras','corpo_inteiro');assert(back.textureStyle==1);_,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2)
 clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
-click(300,814);assert(written['ultimo.txt']:find('tex9p1Texture=2',1,true) and written['ultimo.txt']:find('skinTexture=1',1,true))
-assert(written['ultimo.txt']:find('tex9p2Texture=4',1,true))
+click(300,814);assert(project():find('tex9p1Texture=2',1,true) and project():find('tex1p1Texture=1',1,true))
+assert(project():find('tex9p2Texture=4',1,true))
 click(450,814);_,cloth=has('roupas/completas','corpo_inteiro');assert(cloth.textureStyle==2)
-click(880,30);click(1155,65+7*43);_,second=has('roupas/completas','corpo_inteiro');assert(second.textureStyle==4)
-click(1040,65+7*43);click(1145,30)
+click(880,30);click(1155,65+8*43);_,second=has('roupas/completas','corpo_inteiro');assert(second.textureStyle==4)
+click(1040,65+8*43);click(1145,30)
 
-clickLabel('Remover todas as texturas');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
+mx,my=1000,450;love.wheelmoved(0,-20);frame();clickLabel('Remover todas as texturas');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
 clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)
 -- Legacy 09/10 style IDs are remapped and independent styles restored.
-written['ultimo.txt']='part1=1\npart5=4\neyeStyle=22\neyeStyleRight=25\nhetero=1'
+external[written['last-export.txt']]=nil;written['ultimo.txt']='part1=1\npart5=4\neyeStyle=22\neyeStyleRight=25\nhetero=1'
 click(450,814);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==30 and eye.eyeStyleRight==33 and eye.hetero==1)
 windowWidth,windowHeight=900,650;frame();mx,my=700,400;love.wheelmoved(0,-50);frame()
 click(864,30);click(735,30);windowWidth,windowHeight=1200,850;frame()
@@ -122,4 +138,4 @@ print('PASS: legacy iris restoration, independent styles, reorganised effect pre
 for k in pairs(fs) do fs[k]=nil end
 love.load();frame();assert(#draws==0)
 click(300,814)
-print('PASS: both catalogues, paired hair and layer order, shoe palette, mode state, save/restore, empty package')
+print('PASS: both catalogues, independent hair and layer order, shoe palette, mode state, save/restore, empty package')

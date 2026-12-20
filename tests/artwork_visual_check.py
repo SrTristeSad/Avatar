@@ -63,7 +63,7 @@ import numpy as np
 from PIL import Image,ImageDraw
 root=args.assets_root
 assert (root/'assets/Retrato').is_dir() and (root/'assets/corpo_inteiro').is_dir(), 'Private artwork package required'
-textures=(U*2)();fn(gl,'glGenTextures',None,[I,P])(2,textures)
+textures=(U*4)();fn(gl,'glGenTextures',None,[I,P])(4,textures)
 def upload(unit,img):
  fn(gl,'glActiveTexture',None,[U])(0x84C0+unit);fn(gl,'glBindTexture',None,[U,U])(0x0DE1,textures[unit])
  for param in [0x2800,0x2801]:fn(gl,'glTexParameteri',None,[U,U,I])(0x0DE1,param,0x2600)
@@ -78,14 +78,21 @@ def render(mode,lines,shade, textured=False, direction=(-.8,-.4,.6)):
  fn(gl,'glClearColor',None,[C.c_float]*4)(.88,.88,.91,1);fn(gl,'glClear',None,[U])(0x4000)
  full=mode=='corpo_inteiro';setu('fullBody',float(full));setu('faceCenter',(.455,.25) if full else (.522,.385));setu('faceHalf',(.15,.145) if full else (.24,.245))
  setu('eyeLeftBox',(.415,.257,.0145,.017) if full else (.4445,.4265,.028,.033));setu('eyeRightBox',(.497,.257,.0145,.017) if full else (.603,.426,.028,.033))
- setu('lightDir',direction);setu('lineMode',float(lines));setu('strength',.85 if shade else 0.0);setu('cel',.9 if shade else 0.0);setu('gloss',.25 if shade else 0.0);setu('blush',.6 if shade else 0.0)
+ setu('partShadow',1.0);setu('partRim',1.0);setu('lightDir',direction);setu('castStrength',.7 if shade else 0.0);setu('shadowColor',(.69,.63,.78))
+ for unit,name in [(1,'hairCaster'),(2,'garmentCaster'),(3,'upperCaster')]:
+  setu(name,unit)
+  if unit==1: mask=root/'assets'/mode/'cabelos/frente/001.png'
+  elif unit==2:mask=root/'assets'/mode/'roupas/completas'/('007.png' if full else '001.png')
+  else:mask=None
+  upload(unit,Image.open(mask) if mask and mask.exists() else Image.new('RGBA',(1,1),(0,0,0,0)))
+ setu('lineMode',float(lines));setu('strength',.85 if shade else 0.0);setu('cel',.9 if shade else 0.0);setu('gloss',.25 if shade else 0.0);setu('blush',0.0)
  for cat,kind,part,num in layers:
   if full and part==9:num=7
   path=root/'assets'/mode/cat/('%03d.png'%num)
   if not path.exists():continue
   im=Image.open(path).convert('RGBA')
   x0,y0,x1,y1=im.getbbox();setu('partBox',((x0+x1)/4000,(y0+y1)/4000,(x1-x0)/4000,(y1-y0)/4000))
-  setu('kind',kind);setu('linePart',part)
+  setu('kind',kind);setu('linePart',part);setu('castHair',float(kind in (1,5)));setu('castGarment',float(kind==1));setu('castUpper',0.0)
   setu('pairedShoe',float(full and part==14 and num==3))
   setu('textureStyle',1.0 if textured and kind in (1,2,5) else 0.0);setu('textureAmount',.8);setu('textureScale',2.0)
   setu('shoeDetail',(.35,.6,.8))
@@ -93,8 +100,7 @@ def render(mode,lines,shade, textured=False, direction=(-.8,-.4,.6)):
    setu('primary',(.32,.40,.64));setu('secondary',(.32,.40,.64));setu('third',(.42,.53,.75))
   else:
    setu('primary',(.65,.76,.88));setu('secondary',(.72,.65,.82));setu('third',(.77,.54,.60))
-  norm=root/'generated'/mode/cat/path.name
-  setu('hasNormal',float(norm.exists()));upload(0,im);upload(1,Image.open(norm) if norm.exists() else Image.new('RGBA',(1,1),(128,128,255,255)))
+  upload(0,im)
   fn(gl,'glDrawArrays',None,[U,I,I])(4,0,3)
  out=(C.c_ubyte*(512*512*4))()
  fn(gl,'glReadPixels',None,[I,I,I,I,U,U,P])(0,0,512,512,0x1908,0x1401,out)
@@ -112,5 +118,5 @@ for i,mode in enumerate(['Retrato','corpo_inteiro']):
   assert np.max(np.abs(colours[0]-colours[1]))<=2,colours
   print('PASS: actual sneaker panels match',colours)
  for j,im in enumerate(images):
-  board.paste(im,(j*512,i*540+27));d.text((j*512+12,i*540+7),mode+' - '+['Sem efeitos','Contorno verde','Sombra local','Texturas e luz oposta'][j],fill='white')
+  board.paste(im,(j*512,i*540+27));d.text((j*512+12,i*540+7),mode+' - '+['Sem efeitos','Contorno verde','Sombra 2D','Texturas e luz oposta'][j],fill='white')
 board.save(args.output)

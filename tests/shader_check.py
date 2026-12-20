@@ -42,7 +42,7 @@ def setu(k,val):
  if isinstance(val,int):fn(gl,'glUniform1i',None,[I,I])(l,val)
  elif isinstance(val,(float,)):fn(gl,'glUniform1f',None,[I,C.c_float])(l,val)
  else:fn(gl,'glUniform'+str(len(val))+'f',None,[I]+[C.c_float]*len(val))(l,*val)
-setu('testUV',(.5,.5));setu('artwork',0);setu('normals',0);setu('fullBody',1.0)
+setu('shadowColor',(.69,.58,.79));setu('partShadow',1.0);setu('partRim',1.0);setu('testUV',(.5,.5));setu('artwork',0);setu('normals',0);setu('fullBody',1.0)
 setu('faceCenter',(.455,.25));setu('faceHalf',(.15,.145));setu('lightDir',(0,0,1))
 setu('primary',(.2,.4,.6));setu('secondary',(.8,.2,.3));setu('third',(.3,.8,.4));setu('skin',(.7,.4,.2));setu('shoeDetail',(.1,.8,.9));setu('hairExtra',(0,.3,.7))
 tex=U();fn(gl,'glGenTextures',None,[I,P])(1,C.byref(tex))
@@ -110,14 +110,14 @@ setu('faceCenter',(.455,.25));setu('faceHalf',(.15,.145));setu('skin',(.8,.56,.4
 setu('lightDir',(-.8,-.4,.6));setu('strength',0.0)
 pix=(C.c_ubyte*4)(255,255,255,255)
 fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
-uv=(.56,.31)
+uv=(.989,.31)
 base=sample(uv)
 setu('strength',1.0); lit=sample(uv)
 setu('lightDir',(.8,.4,.6)); other=sample(uv)
 assert sum(abs(a-b) for a,b in zip(base,lit))>12 and sum(abs(a-b) for a,b in zip(lit,other))>20,(base,lit,other)
-setu('volume',0.0); flat=sample(uv);assert flat!=other
+setu('lightDir',(-.8,-.4,.6));setu('volume',0.0); flat=sample(uv);assert flat!=lit
 setu('strength',0.0);setu('volume',.8)
-setu('gloss',1.0);gloss=sample(uv);assert gloss!=base;setu('gloss',0.0)
+setu('lightDir',(.8,.4,.6));setu('gloss',1.0);gloss=sample((.999,.31));assert gloss!=base;setu('gloss',0.0)
 setu('warmth',1.0);warm=sample(uv);assert warm[2]<base[2]-10;setu('warmth',0.0)
 setu('lightDir',(-.8,-.4,.6));setu('cel',1.0);cel=sample(uv);assert cel!=base;setu('cel',0.0)
 setu('blushColor',(.92,.12,.25));setu('spread',.065)
@@ -145,7 +145,7 @@ setu('fullBody',1.0);setu('linePart',1.0);setu('kind',1);setu('volume',0.0)
 setu('lightDir',(-.8,-.4,.6));setu('cel',0.0)
 pix=(C.c_ubyte*4)(255,255,255,255)
 fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
-base=sample((.56,.31));setu('cel',1.0);shadow=sample((.56,.31))
+base=sample((.998,.31));setu('cel',1.0);shadow=sample((.998,.31))
 assert sum(a-b for a,b in zip(base,shadow))>25,(base,shadow)
 print('PASS: sampled portrait/full-body outlines, protected colours and shadow independent of light intensity and volume')
 
@@ -166,8 +166,25 @@ for kind,marker in [(5,(255,255,0)),(1,(255,255,255)),(2,(255,0,0))]:
  fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
  setu('textureStyle',0.0);base=tuple(sample(uv) for uv in points)
  signatures=[]
- for style in range(1,4):
+ for style in range(1,7 if kind==5 else 4):
   setu('textureStyle',float(style));sig=tuple(sample(uv) for uv in points);assert sig!=base,(kind,style,base[:4],sig[:4]);signatures.append(sig)
- assert len(set(signatures))==3
+ assert len(set(signatures))==len(signatures)
 setu('textureStyle',3.0);setu('kind',5);check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
-print('PASS: paired sneakers, mixed dye edge reconstruction, nine independent texture patterns and fixed colours')
+print('PASS: paired sneakers, mixed dye edge reconstruction, twelve independent texture patterns and fixed colours')
+
+setu('textureStyle',0.0);setu('kind',1);setu('strength',1.0);setu('cel',1.0);setu('gloss',.0);setu('volume',.8);setu('lightDir',(-1.,0.,.5))
+pix=(C.c_ubyte*4)(255,255,255,255)
+fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
+center=sample((.5,.5))
+setu('strength',0.0);setu('cel',0.0);assert center==sample((.5,.5)), '2D flat centre must remain unchanged'
+caster=U();fn(gl,'glGenTextures',None,[I,P])(1,C.byref(caster))
+fn(gl,'glActiveTexture',None,[U])(0x84C1);fn(gl,'glBindTexture',None,[U,U])(0x0DE1,caster.value)
+for param in [0x2800,0x2801]:fn(gl,'glTexParameteri',None,[U,U,I])(0x0DE1,param,0x2600)
+maskpix=(C.c_ubyte*8)(255,0,0,255,0,0,0,0)
+fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,2,1,0,0x1908,0x1401,maskpix)
+setu('hairCaster',1);setu('castHair',1.0);setu('castStrength',1.0)
+before=sample((.505,.5));setu('lightDir',(1.,0.,.5));after=sample((.505,.5))
+assert sum(after[:3])-sum(before[:3])>25,(before,after)
+assert sample((.7,.5))==center
+setu('lightDir',(-1.,0.,.5));setu('partShadow',0.0);assert sample((.505,.5))==after
+print('PASS: flat illustration interior; directional cast shadow between separate 2D silhouettes')

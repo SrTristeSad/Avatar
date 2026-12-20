@@ -20,7 +20,7 @@ local G=setmetatable({
  getDimensions=function()return windowWidth,windowHeight end,getWidth=function()return windowWidth end,
  printf=function(t,x,y,w)labels[#labels+1]={text=t,x=x+w/2,y=y+8} end,
  draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
-  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,textureStyle=uniforms.textureStyle,pairedShoe=uniforms.pairedShoe,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,hasNormal=uniforms.hasNormal}
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,textureStyle=uniforms.textureStyle,pairedShoe=uniforms.pairedShoe,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,castStrength=uniforms.castStrength,castHair=uniforms.castHair,castGarment=uniforms.castGarment,textureScale=uniforms.textureScale,partShadow=uniforms.partShadow,partRim=uniforms.partRim}
  end end,
 },{__index=function()return function()end end})
 local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
@@ -86,7 +86,7 @@ click(400,30);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15
 clickLabel('Iris');clickLabel('Principal / ambos');clickLabel('Classicos');clickLabel('Plano');_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
 -- Reorganised effects can be enabled, disabled without losing values, and reset.
 click(1145,30);clickLabel('Suave');local _,body=has('corpos','corpo_inteiro')
-assert(body and body.strength==.65 and body.gloss==.35 and body.hasNormal==0)
+assert(body and body.strength==.65 and body.gloss==.35 and body.castStrength==.40 and body.castHair==1)
 clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0)
 clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.65)
 clickLabel('Cartoon');_,body=has('corpos','corpo_inteiro');assert(body and body.cel==.85)
@@ -95,11 +95,20 @@ clickLabel('Contornos');clickLabel('Cor unica');_,body=has('corpos','corpo_intei
 clickLabel('Cor da peca');clickLabel('Sem efeitos');clickLabel('Cor do contorno');love.textinput('18A040');frame()
 _,body=has('corpos','corpo_inteiro');assert(body.lineMode==1 and math.abs(body.lineColor[2]-160/255)<.001)
 clickLabel('Texturas');clickLabel('Jeans');local _,cloth=has('roupas/completas','corpo_inteiro');assert(cloth.textureStyle==2)
-click(1016,215);clickLabel('Grao fino');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
-clickLabel('Cabelo');clickLabel('Ondulado');local _,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2)
+click(880,30);click(1155,65+7*43);local _,second=has('roupas/completas','corpo_inteiro');assert(second and second.textureStyle==0 and second.path:find('002.png',1,true))
+click(1145,30);clickLabel('Cetim');_,second=has('roupas/completas','corpo_inteiro');assert(second.textureStyle==4)
+click(880,30);click(1040,65+7*43);_,cloth=has('roupas/completas','corpo_inteiro');assert(cloth and cloth.textureStyle==2 and cloth.path:find('001.png',1,true))
+click(1145,30)
+click(1016,251);clickLabel('Grao fino');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
+clickLabel('Cabelo');clickLabel('Mechas curvas');local _,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2)
 clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
-click(300,814);assert(written['ultimo.txt']:find('clothTexture=2',1,true) and written['ultimo.txt']:find('skinTexture=1',1,true))
+click(300,814);assert(written['ultimo.txt']:find('tex9p1Texture=2',1,true) and written['ultimo.txt']:find('skinTexture=1',1,true))
+assert(written['ultimo.txt']:find('tex9p2Texture=4',1,true))
+click(450,814);_,cloth=has('roupas/completas','corpo_inteiro');assert(cloth.textureStyle==2)
+click(880,30);click(1155,65+7*43);_,second=has('roupas/completas','corpo_inteiro');assert(second.textureStyle==4)
+click(1040,65+7*43);click(1145,30)
+
 clickLabel('Remover todas as texturas');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
 clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)

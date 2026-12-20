@@ -115,9 +115,11 @@ vec4 irisPreview(vec2 uv){
  vec3 q=mix(white,irisPattern(p/vec2(.42,.85),iris,eyeStyle),alpha);
  return vec4(q,shape);
 }
-extern Image normals;
+extern Image hairCaster, garmentCaster, upperCaster;
+extern float castHair,castGarment,castUpper,castStrength,partShadow,partRim;
+extern vec3 shadowColor;
 extern vec4 partBox;
-extern float hasNormal,volume;
+extern float volume;
 extern vec3 lightDir;
 extern float strength,blush,spread;
 extern float gloss,cel,warmth;
@@ -193,62 +195,51 @@ vec3 materialPaint(vec3 c,inout float material){
  }
  return q;
 }
-// Local silhouette and seam relief: the normal turns around each actual limb,
-// shoe, hair lock and garment boundary instead of a single canvas-sized sphere.
-float surfaceSample(Image tex,vec2 uv){
- vec4 p=Texel(tex,uv);float peak=max(p.r,max(p.g,p.b));
- return p.a*(.35+.65*smoothstep(.025,.28,peak));
+// 2D paper-cut shadow. Sample translated silhouettes in screen space.
+ // No normals, specular lighting, sphere or 3D material model.
+float alphaAt(Image tex,vec2 uv){
+ if(uv.x<0.0 || uv.y<0.0 || uv.x>1.0 || uv.y>1.0)return 0.0;
+ return Texel(tex,uv).a;
 }
-vec3 surfaceNormal(Image tex,vec2 uv){
- vec2 dx=vec2(.012,0),dy=vec2(0,.012);
- vec2 narrow=vec2(surfaceSample(tex,uv-dx)-surfaceSample(tex,uv+dx),surfaceSample(tex,uv-dy)-surfaceSample(tex,uv+dy));
- dx*=2.3;dy*=2.3;
- vec2 wide=vec2(surfaceSample(tex,uv-dx)-surfaceSample(tex,uv+dx),surfaceSample(tex,uv-dy)-surfaceSample(tex,uv+dy));
- vec2 slopes=narrow*.57+wide*.70;
- // Rounded sections with independent centres; left and right feet/limbs
- // must not share the same body-wide horizontal gradient.
- vec2 localP=(uv-partBox.xy)/max(partBox.zw,vec2(.04));
- vec2 curve=clamp(localP,vec2(-1),vec2(1))*.20;
- if(kind==1){
-  vec2 f=(uv-faceCenter)/faceHalf;
-  if(uv.y<faceCenter.y+faceHalf.y*.75)curve=clamp(f,vec2(-1),vec2(1))*.68;
-  else if(fullBody>.5){
-   float side=uv.x<.455?-1.0:1.0;
-   float arm=.455+side*(.074+max(uv.y-.39,0.0)*.36);
-   float leg=.455+side*.041;
-   float center=uv.y>.63?leg:(abs(uv.x-.455)>.077?arm:.455);
-   float width=uv.y>.63?.031:(abs(uv.x-.455)>.077?.026:.082);
-   curve=vec2(clamp((uv.x-center)/width,-1.0,1.0)*.42,0);
-  }
- }else if(fullBody>.5 && kind==7){
-  float center=uv.x<.455?.415:.495;
-  curve=vec2(clamp((uv.x-center)/.035,-1.0,1.0)*.42,clamp(localP.y,-1.0,1.0)*.25);
- }
- vec3 n=normalize(vec3(curve+slopes,1.0));
- if(hasNormal>.5){
-  vec3 mapN=Texel(normals,uv).rgb*2.0-1.0;
-  if(length(mapN)>.05)n=normalize(mix(n,normalize(mapN),.48));
- }
- return n;
+float edgeBand(Image tex,vec2 uv,vec2 shift){
+ return max(0.0,alphaAt(tex,uv)-alphaAt(tex,uv-shift));
+}
+float projectedBand(Image caster,vec2 uv,vec2 shift){
+ return clamp(alphaAt(caster,uv+shift)-alphaAt(caster,uv),0.0,1.0);
+}
+float inkAt(Image tex,vec2 uv){
+ vec4 p=Texel(tex,uv);
+ float peak=max(p.r,max(p.g,p.b));
+ return p.a*(1.0-smoothstep(.07,.24,peak));
 }
 float grain(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float texturePattern(vec2 uv){
  vec2 p=uv*2000.0/max(textureScale,.5);
  float noise=grain(floor(p*.5))-.5;
- if(kind==5){
+ if(kind==5 || kind==7){
   if(textureStyle<1.5)return sin(p.x*1.2)*sin(p.y*1.2)*.65+noise*.35;
   if(textureStyle<2.5)return sin((p.x+p.y)*1.1)*.52+sin((p.x-p.y)*.40)*.22+noise*.26;
-  return sin(p.y*.62+sin(p.x*.8)*1.4)*.72+noise*.28;
+  if(textureStyle<3.5)return sin(p.y*.62+sin(p.x*.8)*1.4)*.72+noise*.28;
+  if(textureStyle<4.5)return .75*(smoothstep(.32,.78,sin(p.y*.08+p.x*.055))-.45)+noise*.08;
+  if(textureStyle<5.5)return sin(p.x*.73)*.36+sin(p.y*.35)*.35+noise*.38;
+  return sin(p.x*.079)*.52+noise*.12;
  }
  if(kind==1){
   if(textureStyle<1.5)return noise*.7;
   if(textureStyle<2.5)return (grain(floor(p*.18))-.5)*.7+noise*.3;
   return sin(p.x*.23)*sin(p.y*.19)*.35+noise*.35;
  }
- // Hair: subtle strand patterns; no painted pixels outside the hair.
- if(textureStyle<1.5)return sin(p.x*.72+sin(p.y*.037)*2.0)*.65+noise*.18;
- if(textureStyle<2.5)return sin(p.x*.35+sin(p.y*.065)*2.7)*.75;
- return sin(p.x*1.4+sin(p.y*.025)*1.6)*.35+noise*.45;
+ // Inked locks: curved, interrupted groups of strands. The head is a
+ // 2D guide for the curves; the PNG silhouette still clips each stroke.
+ vec2 local=(uv-partBox.xy)/max(partBox.zw,vec2(.03));
+ float side=local.x<0.0?-1.0:1.0;
+ float sweep=p.x+side*(sin(local.y*2.7+abs(local.x)*1.8)*43.0+local.y*local.y*27.0)/max(textureScale,.5);
+ float group=sin(sweep*.043+sin(local.y*5.0)*.8);
+ float stroke=pow(.5+.5*sin(sweep*.34+group*1.2),8.0);
+ float interruption=smoothstep(-.35,.35,sin(local.y*10.0+group*2.0));
+ if(textureStyle<1.5)return -stroke*.8*interruption+.12*group;
+ if(textureStyle<2.5)return .48*group*interruption-.30*stroke;
+ return .65*(smoothstep(.55,.83,group)-.25)*interruption-.20*stroke;
 }
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  if(previewMode>1.5){
@@ -269,28 +260,37 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  else if(kind==3){float m=max(mask(c,vec3(0,1,1)),coverage(c,vec3(0,1,1)));q=change(q,c,vec3(.502),vec3(1));q=clamp(q+m*(animeIris(uv,iris)-vec3(0,1,1)),0.0,1.0);}
  else if(kind==4){q=change(q,c,vec3(0,0,1),brow);q=change(q,c,vec3(1),brow);}
  else if(kind==6)q=change(q,c,vec3(.502),vec3(1));
- // Lighting is local and bounded; flat front-facing pixels keep their base
- // colour, even at maximum settings. Cartoon shadow uses the same normals.
+ // The finish is a flat colour overlay, clipped to the original dye.
  if(material>0.0){
   float weight=smoothstep(.10,.85,material);
-  if(textureStyle>.5 && textureAmount>0.0 && (kind==1 || kind==2 || kind==5)){
-   q=clamp(q*(1.0+texturePattern(uv)*textureAmount*.22*weight),0.0,1.0);
+  if(textureStyle>.5 && textureAmount>0.0 && (kind==1 || kind==2 || kind==5 || kind==7)){
+   float hairOnly=kind==2?smoothstep(.02,.2,c.r-max(c.g,c.b)):1.0;
+   q=clamp(q*(1.0+texturePattern(uv)*textureAmount*.24*weight*hairOnly),0.0,1.0);
   }
-  if(strength>0.0 || cel>0.0 || gloss>0.0){
-   vec3 n=surfaceNormal(tex,uv);
-   vec3 light=normalize(lightDir+vec3(0,0,.0001));
-   n=normalize(mix(vec3(0,0,1),n,.38+.62*clamp(volume,0.0,1.0)));
-   float diffuse=dot(n,light);
-   float falloff=light.z-diffuse;
-   float soft=smoothstep(.015,.62,falloff)*strength*.34;
-   float band=smoothstep(.12,.21,falloff)*cel*.30;
-   float shade=max(soft,band);
-   q=mix(q,q*vec3(.69,.62,.76),shade*weight*1.75);
-   float highlight=smoothstep(.07,.42,-falloff)*strength*.13;
-   q=mix(q,vec3(1),highlight*weight);
-   vec3 halfLight=normalize(light+vec3(0,0,1));
-   float spec=pow(max(0.0,dot(n,halfLight)),22.0);
-   q=mix(q,vec3(1),gloss*spec*.22*weight);
+  if(strength>0.0 || cel>0.0 || gloss>0.0 || castStrength>0.0){
+   vec2 dir=normalize(lightDir.xy+vec2(.00001,0));
+   float scale=fullBody>.5?.64:1.0;
+   float width=(.007+.021*volume)*scale;
+   // 2D edge on the side facing away from the light, not a gradient
+   // across the whole character. The same translation follows each limb.
+   float small=edgeBand(tex,uv,dir*width*.35);
+   float large=edgeBand(tex,uv,dir*width);
+   float soft=(small*.40+large*.60)*strength;
+   float hard=smoothstep(.35,.73,large)*cel;
+   float shadow=max(soft,hard)*.65;
+   // Thin hand-drawn contact near existing seams and folds.
+   float seam=inkAt(tex,uv-dir*width*.13)*(.12*max(strength,cel));
+   shadow=max(shadow,seam);
+   vec2 castShift=dir*width*(.55+lightDir.z*.60);
+   float projected=0.0;
+   if(castHair>.5)projected=max(projected,projectedBand(hairCaster,uv,castShift));
+   if(castGarment>.5)projected=max(projected,projectedBand(garmentCaster,uv,castShift));
+   if(castUpper>.5)projected=max(projected,projectedBand(upperCaster,uv,castShift));
+   shadow=max(shadow,smoothstep(.35,.75,projected)*castStrength*.75);
+   q=mix(q,q*shadowColor,clamp(shadow*weight*partShadow,0.0,.85));
+   // Thin directional highlight drawn like a separate stroke.
+   float rim=edgeBand(tex,uv,-dir*width*.22);
+   q=mix(q,vec3(1),rim*gloss*.22*weight*partRim*(1.0-shadow*partShadow));
   }
   q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.56*weight);
  }

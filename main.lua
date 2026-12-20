@@ -7,7 +7,9 @@ local colors,selected,assets,buttons={},{},{},{}
 local rawPreview=false; local zoom=1; local state={backgroundOn=0,gloss=0,cel=0,warmth=0,freckleOpacity=.55,freckleSize=1,angle=315,power=0,blush=0,spread=0.065,freckles=0,seed=42,browY=0,browFront=1,link=1,volume=0.65,eyeStyle=2,eyeStyleRight=2,effectsEnabled=1,eyeShine=0.85,eyePupil=0.48,hetero=0,lineMode=0,lineTolerance=0.10,lineEyes=0,lineMouth=0}
 local shader,canvas,flat,dirty=true,nil,nil,true
 local previewShader
-local eyeGroup='ninja'
+local eyeGroup='classic'
+local eyePage='shape'
+local eyeThumbs={}
 local effectGroup='light'
 local eyeColorTarget='iris'
 local panelHeaderCount=0
@@ -136,6 +138,13 @@ local function button(x,y,w,h,text,fn,active) local mx,my=love.mouse.getPosition
 local function enableEffects()
  rawPreview=false;state.effectsEnabled=1;dirty=true
 end
+local function colorChanged(n)
+ if n=='brow' then state.link=0
+ elseif n=='irisRight' then state.hetero=1
+ elseif n=='lineColor' then state.lineMode=1;enableEffects()
+ elseif n=='blushColor' then if state.blush==0 then state.blush=.65 end;enableEffects() end
+ dirty=true
+end
 local function slider(x,y,w,label,key,min,max,step)
  local value=state[key]
  local suffix=key=='angle' and string.format('%d graus',value) or step==1 and string.format('%d',value) or (min==0 and max==1 or min==-1 and max==1) and string.format('%d%%',math.floor(value*100+.5)) or string.format('%.2f',value)
@@ -171,9 +180,9 @@ local function irisCard(x,y,w,h,style)
  G.rectangle('line',x+.5,y+.5,w-1,h-1,8,8)
  G.setColor(1,1,1)
  G.setShader(previewShader)
- previewShader:send('previewMode',1);previewShader:send('iris',rgb(not active and ninjaPalette[style.id] or colors[eyeColorTarget]))
+ previewShader:send('previewMode',2);previewShader:send('iris',rgb(not active and ninjaPalette[style.id] or colors[eyeColorTarget]))
  previewShader:send('eyeStyle',style.id);previewShader:send('eyeShine',state.eyeShine);previewShader:send('eyePupil',state.eyePupil)
- G.draw(flat,x+9,y+5,0,w-18,42)
+ G.draw(flat,x+(w-44)/2,y+5,0,44,44)
  G.setShader()
  G.setColor(.95,.94,1);G.printf(style.name,x+1,y+50,w-2,'center')
  if active then G.setColor(.78,.66,1);G.circle('fill',x+w-8,y+8,3) end
@@ -184,22 +193,53 @@ local function irisCard(x,y,w,h,style)
   if selected[5]<=1 and #assets[5]>=2 then selected[5]=math.min(4,#assets[5]);status='Formato com iris selecionado para visualizar o estilo.' end
  end}
 end
-local function drawEyes(x,y)
- y=eyeSection(x,y,'Formato dos olhos')
- local n=#assets[5]
- if n==0 then G.setColor(.7,.72,.78);G.print('Nenhum arquivo de olhos instalado.',x,y);y=y+28
+-- Each thumbnail crops the actual artist-owned layer, not a substitute eye.
+local function eyeThumbnail(a)
+ if not eyeThumbs[a.path] then
+  local x,y,w,h=740,735,610,220
+  if full() then x,y,w,h=740,445,350,135 end
+  local src=love.image.newImageData(a.path)
+  local crop=love.image.newImageData(w,h)
+  crop:paste(src,0,0,x,y,w,h)
+  eyeThumbs[a.path]=G.newImage(crop)
+  src:release();crop:release()
+ end
+ return eyeThumbs[a.path]
+end
+local function eyeShapeCard(x,y,w,h,i)
+ if y+h<panelTop or y>panelBottom then return end
+ local labels={'Fechados','Piscada 1','Piscada 2','Abertos','Alternativo'}
+ local active=selected[5]==i
+ button(x,y,w,h,'',function()selected[5]=i;dirty=true end,active)
+ G.setColor(rgb(colors.skin));G.rectangle('fill',x+6,y+6,w-12,52,5,5)
+ if i>0 then
+  local img=eyeThumbnail(assets[5][i])
+  local scale=math.min((w-20)/img:getWidth(),46/img:getHeight())
+  G.setColor(1,1,1);G.draw(img,x+(w-img:getWidth()*scale)/2,y+32-img:getHeight()*scale/2,0,scale)
  else
-  local columns=6;local width=49
-  for i=0,n do
-   local idx=i
-   button(x+(i%columns)*(width+3),y+math.floor(i/columns)*36,width,32,i==0 and 'Off' or tostring(i),function()selected[5]=idx;dirty=true end,selected[5]==i)
-  end
-  y=y+math.ceil((n+1)/columns)*36+8
+  G.setColor(.35,.25,.26);G.printf('—',x,y+23,w,'center')
+ end
+ G.setColor(.95,.94,1);G.printf(i==0 and 'Sem olhos' or (labels[i] or 'Formato '..i),x+3,y+64,w-6,'center')
+end
+local function drawEyes(x,y)
+ for j,p in ipairs({{'shape','Formato'},{'iris','Iris'},{'settings','Ajustes'}}) do
+  local key=p[1];button(x+(j-1)*107,y,100,34,p[2],function()eyePage=key;scroll=0;hexEdit=nil end,eyePage==key)
+ end
+ y=y+46
+ if eyePage=='shape' then
+  y=eyeSection(x,y,'Escolha o desenho dos olhos')
+  local n=#assets[5]
+  if n==0 then G.setColor(.7,.72,.78);G.print('Nenhum arquivo de olhos instalado.',x,y);return y+28 end
+  for i=0,n do eyeShapeCard(x+(i%2)*160,y+math.floor(i/2)*92,153,85,i) end
+  y=y+math.ceil((n+1)/2)*92+8
+  button(x,y,314,34,'Personalizar iris',function()eyePage='iris';scroll=0 end)
+  return y+44
  end
  y=eyeSection(x,y,'Olho a editar')
  button(x,y,153,32,'Principal / ambos',function()eyeColorTarget='iris';hexEdit=nil end,eyeColorTarget=='iris')
  button(x+161,y,153,32,'Olho direito',function()eyeColorTarget='irisRight';state.hetero=1;hexEdit=nil;dirty=true end,eyeColorTarget=='irisRight')
  y=y+42
+ if eyePage=='iris' then
  y=eyeSection(x,y,'Galeria de iris')
  for j,g in ipairs({{'classic','Classicos'},{'anime','Anime'},{'fantasy','Fantasia'},{'ninja','Ninja'}}) do
   local key=g[1];button(x+(j-1)*80,y,76,30,g[2],function()eyeGroup=key end,eyeGroup==key)
@@ -212,6 +252,8 @@ local function drawEyes(x,y)
   irisCard(x+((i-1)%columns)*(cw+gap),y+math.floor((i-1)/columns)*(ch+gap),cw,ch,style)
  end
  y=y+math.ceil(#list/columns)*(ch+gap)+6
+ return y
+ end
  y=eyeSection(x,y,'Cor dos olhos')
  local suggested=ninjaPalette
  local styleId=eyeColorTarget=='irisRight' and state.eyeStyleRight or state.eyeStyle
@@ -239,7 +281,7 @@ local function drawEyes(x,y)
  y=eyeSection(x,y,'Pupila e reflexos')
  slider(x,y,310,'Tamanho da pupila','eyePupil',.15,.85);y=y+61
  slider(x,y,310,'Intensidade dos reflexos','eyeShine',0,1);y=y+61
- button(x,y,314,32,state.lineEyes==1 and 'Recolorir contorno: SIM' or 'Recolorir contorno: NAO',function()state.lineEyes=1-state.lineEyes;dirty=true end)
+ button(x,y,314,32,state.lineEyes==1 and 'Recolorir contorno: SIM' or 'Recolorir contorno: NAO',function()state.lineEyes=1-state.lineEyes;if state.lineEyes==1 and state.lineMode==0 then state.lineMode=1 end;enableEffects()end)
  y=y+44
  button(x,y,314,32,'Restaurar apenas os olhos',function()
   state.eyeStyle=2;state.eyeStyleRight=2;state.eyePupil=.48;state.eyeShine=.85;state.hetero=0;state.lineEyes=0
@@ -299,8 +341,16 @@ local function drawEffects(x,y)
   end
   y=y+44
   slider(x,y,310,'Tolerancia','lineTolerance',.02,.24);y=y+51
-  button(x,y,314,32,'Cor do contorno  #'..colors.lineColor,function()tab=2;scroll=0;colorIndex=11;if state.lineMode==0 then state.lineMode=1 end;enableEffects()end)
-  G.setColor(rgb(colors.lineColor));G.rectangle('fill',x+9,y+6,20,20,4,4);y=y+44
+  button(x,y,314,32,'Cor do contorno  #'..colors.lineColor,function()hexEdit='lineColor';hexBuffer='';love.keyboard.setTextInput(true)end)
+  G.setColor(rgb(colors.lineColor));G.rectangle('fill',x+9,y+6,20,20,4,4);y=y+39
+  if hexEdit=='lineColor' then G.setColor(.82,.76,.98);G.print('Digite HEX: '..hexBuffer..'_',x,y);y=y+25 end
+  for i,c in ipairs({'16141C','352333','70343F','533F78','26445C','176A50','E5C9AF','FFFFFF'}) do
+   local preset=c;local xx=x+(i-1)*39
+   button(xx,y,35,30,'',function() colors.lineColor=preset;colorChanged('lineColor');hexEdit=nil end,colors.lineColor==c and state.lineMode==1)
+   G.setColor(rgb(c));G.rectangle('fill',xx+5,y+5,25,20,4,4)
+  end
+  y=y+39
+  button(x,y,314,32,'Seletor de cor completo',function()tab=2;scroll=0;colorIndex=11;hexEdit=nil end);y=y+42
   button(x,y,314,32,state.lineEyes==1 and 'Incluir olhos: SIM' or 'Incluir olhos: NAO',function()state.lineEyes=1-state.lineEyes;enableEffects()end,state.lineEyes==1);y=y+43
   button(x,y,314,32,state.lineMouth==1 and 'Incluir boca: SIM' or 'Incluir boca: NAO',function()state.lineMouth=1-state.lineMouth;enableEffects()end,state.lineMouth==1);y=y+43
  else
@@ -311,16 +361,16 @@ local function drawEffects(x,y)
  end
  return y
 end
-function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 1.0',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
+function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 1.1',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
  if tab==1 then for i,c in ipairs(categories) do if i~=3 and (full() or i<13) then G.setColor(.9,.9,.95); G.print(i==2 and 'Cabelo em camadas' or c[1],x,y); button(x+160,y-4,35,30,'<',function()choose(i,-1)end); button(x+199,y-4,76,30,selected[i]..' / '..#assets[i],function()choose(i,1)end);button(x+279,y-4,35,30,'>',function()choose(i,1)end); y=y+43 end end; button(x,y,314,32,state.browFront==1 and 'Sobrancelha sobre cabelo' or 'Sobrancelha sob cabelo',function()state.browFront=1-state.browFront;dirty=true end); y=y+44; button(x,y,314,32,state.backgroundOn==1 and 'Fundo: cor solida' or 'Fundo: transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end)
  elseif tab==2 then
  local count=full() and #names or 12; for i=1,count do local n=names[i]; local xx=x+((i-1)%2)*157; local yy=y+math.floor((i-1)/2)*36; button(xx,yy,150,32,labels[i],function()colorIndex=i;hexEdit=nil;if n=='background' then state.backgroundOn=1;dirty=true end end,colorIndex==i); G.setColor(rgb(colors[n]));G.rectangle('fill',xx+5,yy+8,15,15,3) end
  y=y+math.ceil(count/2)*36+10; local n=names[colorIndex]; hsv=toHSV(rgb(colors[n])); local sx,sy=x,y; local sw,sh=280,145;
  for j=0,24 do for i=0,39 do G.setColor(rgb(fromHSV(hsv[1],i/39,1-j/24)));G.rectangle('fill',sx+i*sw/40,sy+j*sh/25,sw/40+1,sh/25+1) end end
- local function change(h,s,v) colors[n]=fromHSV(h,s,v); if n=='brow' then state.link=0 elseif n=='irisRight' then state.hetero=1 end;dirty=true end
+ local function change(h,s,v) colors[n]=fromHSV(h,s,v); colorChanged(n) end
  G.setColor(1,1,1);G.circle('line',sx+hsv[2]*sw,sy+(1-hsv[3])*sh,6); buttons[#buttons+1]={sx,sy,sw,sh,function(mx,my)change(hsv[1],math.max(0,math.min(1,(mx-sx)/sw)),1-math.max(0,math.min(1,(my-sy)/sh)))end,true};
  for i=0,59 do G.setColor(rgb(fromHSV(i/60,1,1)));G.rectangle('fill',sx+i*sw/60,sy+155,sw/60+1,18) end; G.setColor(1,1,1);G.rectangle('line',sx+hsv[1]*sw-3,sy+153,6,22);buttons[#buttons+1]={sx,sy+150,sw,28,function(mx)change(math.max(0,math.min(.9999,(mx-sx)/sw)),math.max(.35,hsv[2]),math.max(.45,hsv[3]))end,true};
- y=sy+185; for i,c in ipairs({'F2C6A8','A66D4D','654335','EAC6D7','BBA2D8','609AB0','FFFFFF','222222'}) do local xx=x+(i-1)*38;button(xx,y,34,28,'',function()colors[n]=c;if n=='brow' then state.link=0 elseif n=='irisRight' then state.hetero=1 end;dirty=true end);G.setColor(rgb(c));G.rectangle('fill',xx+3,y+3,28,22,3) end
+ y=sy+185; for i,c in ipairs({'F2C6A8','A66D4D','654335','EAC6D7','BBA2D8','609AB0','FFFFFF','222222'}) do local xx=x+(i-1)*38;button(xx,y,34,28,'',function()colors[n]=c;colorChanged(n) end);G.setColor(rgb(c));G.rectangle('fill',xx+3,y+3,28,22,3) end
  y=y+38;button(x,y,314,32,hexEdit==n and ('>'..hexBuffer) or ('#'..colors[n]..'  (editar HEX)'),function()hexEdit=n;hexBuffer='';love.keyboard.setTextInput(true)end);y=y+40; if n=='background' then button(x,y,314,32,state.backgroundOn==1 and 'Fundo solido: ATIVO' or 'Fundo transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end,state.backgroundOn==1) else button(x,y,314,32,state.link==1 and 'Sobrancelha segue cabelo: SIM' or 'Sobrancelha segue cabelo: NAO',function()state.link=1-state.link;dirty=true end) end; y=y+44
 
  elseif tab==3 then y=drawEyes(x,y)
@@ -331,5 +381,5 @@ function love.mousepressed(x,y,b) if b==2 and x<G.getWidth()-350 then panning=tr
 function love.mousemoved(x,y,dx,dy) if panning then panX=panX+dx;panY=panY+dy elseif drag then drag(x,y) end end
 function love.mousereleased(x,y,b) if b==2 then panning=false else drag=nil end end
 function love.wheelmoved(x,y) local mx=love.mouse.getX(); if mx<G.getWidth()-350 then zoom=math.max(.5,math.min(4,zoom+y*.15)) else scroll=math.max(0,math.min(maxScroll,scroll-y*35)) end end
-function love.textinput(t) if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then colors[hexEdit]=v;if hexEdit=='brow' then state.link=0 elseif hexEdit=='irisRight' then state.hetero=1 end;hexEdit=nil;dirty=true end end end
+function love.textinput(t) if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then colors[hexEdit]=v;colorChanged(hexEdit);hexEdit=nil end end end
 function love.keypressed(k) if hexEdit then if k=='backspace' then hexBuffer=hexBuffer:sub(1,-2) elseif k=='escape' then hexEdit=nil;dirty=true end elseif k=='s' and love.keyboard.isDown('lctrl','rctrl') then save() end end

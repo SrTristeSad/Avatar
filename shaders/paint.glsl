@@ -171,6 +171,10 @@ vec3 fullPaint(vec3 c,inout float material){
  return q;
 }
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
+ if(previewMode>1.5){
+  vec2 point=(uv-.5)*2.0;
+  return vec4(irisPattern(point,iris,eyeStyle),1.0-smoothstep(.94,1.0,length(point)))*color;
+ }
  if(previewMode>.5)return irisPreview(uv)*color;
  vec4 p=Texel(tex,uv);vec3 c=p.rgb,q=c;float material=0.0;
  // Original red prints and neutral metal on full-body clothing are not dye slots.
@@ -178,7 +182,7 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  if(fullBody>.5 && kind==5){
   bool fixedRed=c.r>.10 && c.g<c.r*.16 && c.b<c.r*.16;
   float chroma=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-  bool fixedMetal=fold<.5 && chroma<.045 && c.r>.12 && c.r<.94;
+  bool fixedMetal=fold<.5 && chroma<.045 && c.r>.20 && c.r<.94;
   if(fixedRed || fixedMetal)return p*color;
  }
  if(fullBody>.5 && (kind==1 || kind==2 || kind==5 || kind==7 || kind==8)){q=fullPaint(c,material);}
@@ -207,14 +211,18 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
   n=normalize(mix(vec3(0,0,1),n,clamp(volume,0.0,1.0)));
   vec3 light=normalize(lightDir+vec3(0,0,.0001));
   float diffuse=max(0.0,dot(n,light));
-  float shade=(1.0-diffuse)*strength*.68*material;
-  q=mix(q,q*vec3(.60,.53,.72),shade);
-  q=mix(q,vec3(1),smoothstep(.45,1.0,diffuse)*strength*.23*material);
+  float shade=(1.0-diffuse)*strength*.90*material;
+  q=mix(q,q*vec3(.53,.46,.64),shade);
+  q=mix(q,vec3(1),smoothstep(.35,1.0,diffuse)*strength*.28*material);
   vec3 halfLight=normalize(light+vec3(0,0,1));
   float spec=pow(max(0.0,dot(n,halfLight)),8.0);
   q=mix(q,vec3(1),gloss*(.09+.42*spec)*material);
-  float celBand=1.0-smoothstep(.50,.54,diffuse);
-  q=mix(q,q*vec3(.65,.62,.78),celBand*cel*.78*material);
+  // Stable directional band: unlike a normal-only threshold, this also works
+  // on small flat parts and when the volume slider is at zero.
+  vec2 lightXY=normalize(light.xy+vec2(.0001,0));
+  float positionShadow=smoothstep(.06,.15,-dot(localP,lightXY));
+  float celBand=max(positionShadow,1.0-smoothstep(.57,.62,diffuse));
+  q=mix(q,q*vec3(.56,.51,.69),celBand*cel*.94*material);
   q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.68*material);
  }
  if(kind==1){
@@ -225,18 +233,28 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
   float f=max(exp(-dot(a,a)*2.0),exp(-dot(b,b)*2.0));
   q=mix(q,blushColor,f*blush*material*.88);
  }
+ // Preserve the author's exact portrait ink in the Original mode.
+ if(fullBody<.5 && lineMode<.5){
+  float d=min(min(distance(c,vec3(46,0,6)/255.0),distance(c,vec3(95,67,107)/255.0)),distance(c,vec3(99,29,46)/255.0));
+  q=mix(q,c,1.0-smoothstep(.005,.025,d));
+ }
  if(lineMode>.5 && (linePart!=5 || lineEyes>.5) && (linePart!=7 || lineMouth>.5)){
   float m=max(lineMatch(c,vec3(11,1,16)/255.0),lineMatch(c,vec3(46,0,6)/255.0));
   m=max(m,lineMatch(c,vec3(95,67,107)/255.0));
   m=max(m,lineMatch(c,vec3(99,29,46)/255.0));
   m=max(m,lineMatch(c,vec3(0)));
+  // The new body/full-body clothing has black and dark antialiased ink,
+  // not only the four flat RGB values from the old portrait catalogue.
+  float peak=max(c.r,max(c.g,c.b));
+  float blackWeight=1.0-smoothstep(.06,.24+lineTolerance*.95,peak);
+  if(fullBody>.5)m=max(m,blackWeight);
   if(kind!=4) m=max(m,lineMatch(c,vec3(0,0,1)));
   if(kind==4) m*=1.0-mask(c,vec3(0,0,1));
   vec3 target=lineColor;
   if(lineMode>1.5){
    vec3 base=skin;
    if(kind==2)base=hair; else if(kind==3)base=iris; else if(kind==4)base=brow; else if(kind==5 || kind==7 || kind==8)base=primary;
-   target=base*.38;
+   target=base*.55;
   }
   q=mix(q,target,m);
  }

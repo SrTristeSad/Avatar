@@ -83,8 +83,8 @@ def sample(uv):
  out=(C.c_ubyte*4)()
  fn(gl,'glReadPixels',None,[I,I,I,I,U,U,P])(0,0,1,1,0x1908,0x1401,out)
  return tuple(out)
-setu('previewMode',1.0);setu('iris',(.75,.2,.5));setu('eyeShine',.85);setu('eyePupil',.48)
-points=[(.5+x*.21,.5+y*.425) for x in (-.75,-.45,-.25,-.12,0,.12,.25,.45,.75) for y in (-.75,-.48,-.24,-.08,.12,.3,.48,.75) if x*x+y*y<.9]
+setu('previewMode',2.0);setu('iris',(.75,.2,.5));setu('eyeShine',.85);setu('eyePupil',.48)
+points=[(.5+x*.48,.5+y*.48) for x in (-.75,-.45,-.25,-.12,0,.12,.25,.45,.75) for y in (-.75,-.48,-.24,-.08,.12,.3,.48,.75) if x*x+y*y<.9]
 signatures={}
 for style in range(39):
  setu('eyeStyle',float(style))
@@ -127,3 +127,24 @@ assert rouge[1]<bare[1]-20;setu('blush',0.0)
 setu('strength',1.0);setu('gloss',1.0);setu('warmth',1.0);setu('cel',1.0)
 check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
 print('PASS: directional light without a normal map, volume, shine, cartoon shadow, warmth, blush and fixed artwork colours')
+
+# Use actual ink colours sampled from both asset catalogues.
+setu('strength',0.0);setu('gloss',0.0);setu('warmth',0.0);setu('cel',0.0)
+setu('lineTolerance',.10);setu('lineMode',1.0);setu('lineColor',(.1,.8,.25))
+setu('linePart',1.0)
+for marker in [(0,0,0),(2,2,0),(46,0,6)]:
+ check(1,marker,(.1,.8,.25))
+check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
+setu('fullBody',0.0);setu('linePart',2.0)
+check(2,(95,67,107),(.1,.8,.25))
+setu('linePart',9.0)
+check(5,(99,29,46),(.1,.8,.25))
+setu('lineMode',0.0);check(5,(99,29,46),(99/255,29/255,46/255))
+# Cartoon shadow remains visible even with volume and light intensity zero.
+setu('fullBody',1.0);setu('linePart',1.0);setu('kind',1);setu('volume',0.0)
+setu('lightDir',(-.8,-.4,.6));setu('cel',0.0)
+pix=(C.c_ubyte*4)(255,255,255,255)
+fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
+base=sample((.56,.31));setu('cel',1.0);shadow=sample((.56,.31))
+assert sum(a-b for a,b in zip(base,shadow))>45,(base,shadow)
+print('PASS: sampled portrait/full-body outlines, protected colours and shadow independent of light intensity and volume')

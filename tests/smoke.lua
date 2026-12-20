@@ -20,7 +20,7 @@ local G=setmetatable({
  getDimensions=function()return windowWidth,windowHeight end,getWidth=function()return windowWidth end,
  printf=function(t,x,y,w)labels[#labels+1]={text=t,x=x+w/2,y=y+8} end,
  draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
-  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,lineMode=uniforms.lineMode,hasNormal=uniforms.hasNormal}
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,hasNormal=uniforms.hasNormal}
  end end,
 },{__index=function()return function()end end})
 local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
@@ -71,19 +71,19 @@ assert(has('corpos','Retrato') and has('cabelos/atras','Retrato'))
 click(450,814) -- Restore last full mode
 assert(has('corpos','corpo_inteiro'))
 -- Dedicated eyes tab: choose fantasy style, then independent ninja style.
-click(1055,30);clickLabel('Fantasia');clickLabel('Vortice')
+click(1055,30);clickLabel('Alternativo');local _,shape=has('olhos','corpo_inteiro');assert(shape.path:find('005.png',1,true));clickLabel('Fechados');clickLabel('Iris');clickLabel('Fantasia');clickLabel('Vortice')
 local _,eye=has('olhos','corpo_inteiro')
 assert(eye and eye.eyeStyle==15 and eye.path:find('004.png',1,true))
 clickLabel('Olho direito');clickLabel('Ninja');clickLabel('Sharingan')
 _,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15 and eye.eyeStyleRight==30 and eye.hetero==1)
-clickLabel('Usar cor sugerida');clickLabel('Direito  #');love.textinput('AABBCC');frame()
+clickLabel('Ajustes');clickLabel('Usar cor sugerida');clickLabel('Direito  #');love.textinput('AABBCC');frame()
 _,eye=has('olhos','corpo_inteiro')
 assert(eye and eye.hetero==1 and math.abs(eye.irisRight[1]-170/255)<.001)
 click(300,814)
 assert(written['ultimo.txt']:find('eyeStyle=15',1,true) and written['ultimo.txt']:find('eyeStyleRight=30',1,true) and written['ultimo.txt']:find('irisRight=AABBCC',1,true))
 click(280,30);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==2)
 click(400,30);_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==15 and eye.eyeStyleRight==30)
-clickLabel('Principal / ambos');clickLabel('Classicos');clickLabel('Plano');_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
+clickLabel('Iris');clickLabel('Principal / ambos');clickLabel('Classicos');clickLabel('Plano');_,eye=has('olhos','corpo_inteiro');assert(eye and eye.eyeStyle==0)
 -- Reorganised effects can be enabled, disabled without losing values, and reset.
 click(1145,30);clickLabel('Suave');local _,body=has('corpos','corpo_inteiro')
 assert(body and body.strength==.65 and body.gloss==.35 and body.hasNormal==0)
@@ -92,6 +92,8 @@ clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and b
 clickLabel('Cartoon');_,body=has('corpos','corpo_inteiro');assert(body and body.cel==.85)
 clickLabel('Pele');clickLabel('Sortear distribuicao');click(300,814);assert(written['ultimo.txt']:find('freckles=28',1,true))
 clickLabel('Contornos');clickLabel('Cor unica');_,body=has('corpos','corpo_inteiro');assert(body and body.lineMode==1)
+clickLabel('Cor da peca');clickLabel('Sem efeitos');clickLabel('Cor do contorno');love.textinput('18A040');frame()
+_,body=has('corpos','corpo_inteiro');assert(body.lineMode==1 and math.abs(body.lineColor[2]-160/255)<.001)
 clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
 clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)
 -- Legacy 09/10 style IDs are remapped and independent styles restored.

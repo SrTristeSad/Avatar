@@ -1,4 +1,4 @@
-# Avatar Studio — 1.5
+# Avatar Studio — 1.5.1
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 
@@ -50,3 +50,5 @@ Teste de exportação externa: crie uma pasta vazia e execute texlua tests/expor
 5. Use Borracha, Desfazer/Refazer (Ctrl+Z/Ctrl+Y) ou Limpar (duas confirmações). Role o painel para acessar todos os ajustes.
 
 As pinturas são máscaras 2D por peça, canal e catálogo, recortadas às áreas de material editável da arte; contornos, transparência e detalhes protegidos permanecem intactos. As máscaras não alteram os PNGs. O TXT de exportação guarda os traços e a mesclagem; Restaurar os recupera. A máscara interna tem 1024 × 1024 e é interpolada na exportação de 2000 × 2000. A pintura manual é independente da luz automática; para usar só a pintura, escolha Luz > Plano. Sem efeitos oculta as pinturas sem apagá-las. Limite por catálogo: 600 traços e 12000 pontos.
+
+**Sorteio de pele:** o botão Aleatório sorteia também a pele, em 18 tons agrupados em seis faixas do muito claro ao muito escuro. Cada faixa aparece uma vez em cada ciclo de seis sorteios consecutivos por catálogo, com ordem embaralhada e sem repetição consecutiva de faixa. Roupas, cabelos e olhos não dependem da pele. Em Cores > Pele, os 18 tons também podem ser escolhidos manualmente; o seletor livre e HEX continuam disponíveis.

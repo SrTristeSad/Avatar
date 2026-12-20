@@ -216,3 +216,17 @@ fn(gl,'glActiveTexture',None,[U])(0x84C0)
 setu('testUV',(.25,.5))
 check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
 print('PASS: six manual blend modes, selected region, independent light, opacity, dissolve and protected artwork colors')
+
+# Every palette color must survive material recoloring, even the deepest ones.
+import re
+setu('manualShadowSettings',(0.,2.,0.,0.));setu('manualLightSettings',(0.,5.,0.,0.))
+setu('textureStyle',0.0);setu('strength',0.0);setu('cel',0.0);setu('gloss',0.0);setu('warmth',0.0);setu('blush',0.0);setu('lineMode',0.0)
+setu('castStrength',0.0)
+palette=re.findall(r"'([A-F0-9]{6})'",(Path(__file__).resolve().parents[1]/'skin_palette.lua').read_text())
+assert len(palette)==18
+for full in (0.0,1.0):
+ setu('fullBody',full)
+ for hexcolor in palette:
+  c=tuple(int(hexcolor[i:i+2],16)/255 for i in (0,2,4))
+  setu('skin',c);check(1,(255,255,255),c)
+print('PASS: all 18 skin tones render accurately in each catalogue (36 GPU tests)')

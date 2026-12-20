@@ -152,6 +152,21 @@ click(450,814);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==30 and 
 windowWidth,windowHeight=900,650;frame();mx,my=700,400;love.wheelmoved(0,-50);frame()
 click(864,30);click(735,30);windowWidth,windowHeight=1200,850;frame()
 print('PASS: legacy iris restoration, independent styles, reorganised effect presets, comparison and reset')
+-- The random button actually changes skin in both modes and saves it.
+local skinGroups={}
+for g,group in ipairs(require('skin_palette').groups) do for _,hex in ipairs(group) do skinGroups[hex]=g end end
+for _,mode in ipairs({'Retrato','corpo_inteiro'}) do
+ click(mode=='Retrato' and 280 or 400,30)
+ local got={}
+ for j=1,6 do
+  click(70,814);click(300,814)
+  local hex=project():match('\nskin=(%x+)')
+  local g=skinGroups[hex];assert(g and not got[g],mode..' missing unique skin group')
+  got[g]=true
+ end
+ for j=1,6 do assert(got[j]) end
+end
+print('PASS: random button exports all six skin ranges for both catalogues')
 -- Verify empty package doesn't crash on opening or exporting.
 for k in pairs(fs) do fs[k]=nil end
 love.load();frame();assert(#draws==0)

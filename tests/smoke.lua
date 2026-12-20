@@ -167,6 +167,23 @@ for _,mode in ipairs({'Retrato','corpo_inteiro'}) do
  for j=1,6 do assert(got[j]) end
 end
 print('PASS: random button exports all six skin ranges for both catalogues')
+-- Grouped color panel and the independent palette command.
+local before=project()
+click(969,30)
+clickLabel('Sortear cores')
+click(300,814)
+local after=project()
+assert(before:match('\nskin=(%x+)')==after:match('\nskin=(%x+)'))
+for i=1,14 do
+ assert(before:match('\npart'..i..'=(%d+)')==after:match('\npart'..i..'=(%d+)'))
+end
+assert(before:match('\nprimary=(%x+)')~=after:match('\nprimary=(%x+)'))
+clickLabel('Roupa');clickLabel('Inferior 2')
+clickLabel('Geral');clickLabel('Fundo')
+clickLabel('Rosto');clickLabel('Pele')
+windowWidth,windowHeight=900,650;frame();mx,my=700,400;love.wheelmoved(0,-12);frame()
+windowWidth,windowHeight=1200,850;frame()
+print('PASS: grouped color controls, only-color randomization and responsive panel')
 -- Verify empty package doesn't crash on opening or exporting.
 for k in pairs(fs) do fs[k]=nil end
 love.load();frame();assert(#draws==0)

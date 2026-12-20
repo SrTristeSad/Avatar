@@ -9,7 +9,7 @@ get=C.CFUNCTYPE(P,U,P,P)(proc); display=get(0x31DD,None,None)
 major=I();minor=I()
 assert fn(egl,'eglInitialize',U,[P,P,P])(display,C.byref(major),C.byref(minor)), 'EGL init'
 assert fn(egl,'eglBindAPI',U,[U])(0x30A0)
-attrs=(I*13)(0x3033,1,0x3040,4,0x3024,8,0x3023,8,0x3022,8,0x3038,0,0)
+attrs=(I*13)(0x3033,1,0x3040,4,0x3024,8,0x3023,8,0x3022,8,0x3021,8,0x3038)
 config=P();num=I()
 assert fn(egl,'eglChooseConfig',U,[P,P,P,I,P])(display,attrs,C.byref(config),1,C.byref(num)) and num.value
 ctxa=(I*3)(0x3098,2,0x3038)
@@ -18,7 +18,7 @@ pa=(I*5)(0x3057,1,0x3056,1,0x3038)
 surf=fn(egl,'eglCreatePbufferSurface',P,[P,P,P])(display,config,pa)
 assert fn(egl,'eglMakeCurrent',U,[P,P,P,P])(display,surf,surf,ctx)
 src=(Path(__file__).resolve().parents[1] / 'shaders/paint.glsl').read_text().replace('extern ','uniform ')
-src='precision highp float;\n#define Image sampler2D\n#define Texel texture2D\n'+src+'\nuniform sampler2D artwork; void main(){gl_FragColor=effect(vec4(1.0),artwork,vec2(0.5),vec2(0.0));}'
+src='precision highp float;\n#define Image sampler2D\n#define Texel texture2D\n'+src+'\nuniform sampler2D artwork; uniform vec2 testUV; void main(){gl_FragColor=effect(vec4(1.0),artwork,testUV,vec2(0.0));}'
 shader=fn(gl,'glCreateShader',U,[U])(0x8B30)
 srcbytes=src.encode(); sources=(S*1)(srcbytes)
 fn(gl,'glShaderSource',None,[U,I,P,P])(shader,1,sources,None)
@@ -42,7 +42,7 @@ def setu(k,val):
  if isinstance(val,int):fn(gl,'glUniform1i',None,[I,I])(l,val)
  elif isinstance(val,(float,)):fn(gl,'glUniform1f',None,[I,C.c_float])(l,val)
  else:fn(gl,'glUniform'+str(len(val))+'f',None,[I]+[C.c_float]*len(val))(l,*val)
-setu('artwork',0);setu('normals',0);setu('fullBody',1.0)
+setu('testUV',(.5,.5));setu('artwork',0);setu('normals',0);setu('fullBody',1.0)
 setu('faceCenter',(.455,.25));setu('faceHalf',(.15,.145));setu('lightDir',(0,0,1))
 setu('primary',(.2,.4,.6));setu('secondary',(.8,.2,.3));setu('third',(.3,.8,.4));setu('skin',(.7,.4,.2));setu('shoeDetail',(.1,.8,.9));setu('hairExtra',(0,.3,.7))
 tex=U();fn(gl,'glGenTextures',None,[I,P])(1,C.byref(tex))
@@ -75,3 +75,30 @@ check(5,(149,149,149),(149/255,149/255,149/255))
 check(5,(92,92,92),(92/255,92/255,92/255))
 check(5,(220,220,220),(220/255,220/255,220/255))
 print('PASS: 12 real GPU pixel tests — dye slots, original red and metal, fabric fold')
+
+# Verify all gallery styles produce distinct multi-point preview signatures.
+def sample(uv):
+ setu('testUV',uv)
+ fn(gl,'glDrawArrays',None,[U,I,I])(4,0,3)
+ out=(C.c_ubyte*4)()
+ fn(gl,'glReadPixels',None,[I,I,I,I,U,U,P])(0,0,1,1,0x1908,0x1401,out)
+ return tuple(out)
+setu('previewMode',1.0);setu('iris',(.75,.2,.5));setu('eyeShine',.85);setu('eyePupil',.48)
+points=[(.5+x*.21,.5+y*.425) for x in (-.75,-.45,-.25,-.12,0,.12,.25,.45,.75) for y in (-.75,-.48,-.24,-.08,.12,.3,.48,.75) if x*x+y*y<.9]
+signatures={}
+for style in range(22):
+ setu('eyeStyle',float(style))
+ signatures[style]=tuple(sample(uv) for uv in points)
+assert len(set(signatures.values()))==22, [(a,b) for a in signatures for b in signatures if a<b and signatures[a]==signatures[b]]
+assert sample((0.01,.01))[3]<10 and sample((.5,.5))[3]>245, 'Preview silhouette alpha'
+# Verify the same shader applies independent colours to actual cyan eye artwork.
+setu('previewMode',0.0);setu('kind',3);setu('eyeStyle',0.0)
+setu('iris',(.2,.55,.8));setu('irisRight',(.8,.3,.2));setu('hetero',1.0)
+setu('eyeLeftBox',(.25,.5,.15,.2));setu('eyeRightBox',(.75,.5,.15,.2))
+pix=(C.c_ubyte*4)(0,255,255,255)
+fn(gl,'glTexImage2D',None,[U,I,I,I,I,I,U,U,P])(0x0DE1,0,0x1908,1,1,0,0x1908,0x1401,pix)
+left,right=sample((.25,.5)),sample((.75,.5))
+assert left[2]>left[0] and right[0]>right[2],(left,right)
+setu('eyeStyle',16.0)
+assert len({sample((.25+x*.15,.5+y*.2)) for x in (-.5,0,.5) for y in (-.5,0,.5)})>2
+print('PASS: 22 distinct shader preview signatures, transparent eye shape, original visible iris rendering and heterochromia')

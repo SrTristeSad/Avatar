@@ -6,6 +6,20 @@ local defaults={'F2C6A8','9B6248','609AB0','79513E','BBA2D8','F5C6D3','EDE1C9','
 local colors,selected,assets,buttons={},{},{},{}
 local rawPreview=false; local zoom=1; local state={backgroundOn=0,gloss=0,cel=0,warmth=0,freckleOpacity=.55,freckleSize=1,angle=315,power=0,blush=0,spread=0.065,freckles=0,seed=42,browY=0,browFront=1,link=1,volume=0.65,eyeStyle=2,eyeShine=0.85,eyePupil=0.48,hetero=0,lineMode=0,lineTolerance=0.10,lineEyes=0,lineMouth=0}
 local shader,canvas,flat,dirty=true,nil,nil,true
+local previewShader
+local eyeGroup='anime'
+local eyeColorTarget='iris'
+local panelHeaderCount=0
+local irisStyles={
+ {id=0,name='Plano',group='classic'},{id=1,name='Classico',group='classic'},{id=2,name='Degrade',group='classic'},
+ {id=3,name='Cristal',group='classic'},{id=4,name='Estrela',group='classic'},{id=5,name='Felino',group='classic'},
+ {id=6,name='Brilhante',group='classic'},{id=8,name='Abismo',group='classic'},{id=9,name='Galaxia',group='classic'},
+ {id=10,name='Anel',group='classic'},{id=11,name='Solar',group='classic'},{id=12,name='Gelo',group='classic'},{id=13,name='Hipnose',group='classic'},
+ {id=14,name='Eclipse',group='anime'},{id=15,name='Vortice',group='anime'},{id=16,name='Selo astral',group='anime'},
+ {id=17,name='Oraculo',group='anime'},{id=18,name='Fenda',group='anime'},{id=19,name='Prisma',group='anime'},
+ {id=20,name='Runas',group='anime'},{id=21,name='Aurora',group='anime'}
+}
+-- ID 7 remains supported only for older saved projects (legacy heart style).
 local mode='Retrato'
 local modeStates={}
 local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
@@ -55,7 +69,7 @@ local function drawPart(i)
 end
 local function render()
  if not dirty then return end; dirty=false; releaseImages(); G.push('all'); G.setCanvas(canvas); G.setBlendMode('alpha','alphamultiply'); if state.backgroundOn==1 then local c=rgb(colors.background); G.clear(c[1],c[2],c[3],1) else G.clear(0,0,0,0) end; G.setColor(1,1,1,1); G.setShader(shader); for _,n in ipairs(names) do if n~='background' and shader:hasUniform(n) then shader:send(n,rgb(n=='brow' and state.link==1 and colors.hair or colors[n])) end end; for _,k in ipairs({'gloss','cel','warmth'}) do shader:send(k,state[k]) end; local a=math.rad(state.angle); shader:send('lightDir',{math.cos(a)*0.8,math.sin(a)*0.8,0.6}); shader:send('strength',state.power*state.volume); shader:send('blush',state.blush); shader:send('spread',state.spread); shader:send('eyeStyle',state.eyeStyle); shader:send('eyeShine',state.eyeShine); shader:send('eyePupil',state.eyePupil); shader:send('hetero',state.hetero); for _,k in ipairs({'lineMode','lineTolerance','lineEyes','lineMouth'}) do shader:send(k,state[k]) end;
- shader:send('fullBody',full() and 1 or 0); shader:send('faceCenter',full() and {.455,.25} or {.522,.385}); shader:send('faceHalf',full() and {.15,.145} or {.24,.245});
+ shader:send('previewMode',0); shader:send('fullBody',full() and 1 or 0); shader:send('faceCenter',full() and {.455,.25} or {.522,.385}); shader:send('faceHalf',full() and {.15,.145} or {.24,.245});
  drawPart(2); drawPart(1); drawPart(13); drawPart(11); drawPart(10); drawPart(9); drawPart(14); G.setShader();
  if not rawPreview and state.freckles>0 then local r=love.math.newRandomGenerator(state.seed); local c=rgb(colors.skin); for j=1,state.freckles do local side=j%2==0 and 1 or -1; local dx=(r:random()+r:random()-1)*85; local dy=(r:random()+r:random()-1)*35; local x=(full() and 910 or 1044)+side*(full() and 91 or 140)+dx*(full() and .65 or 1); local y=(full() and 560 or 940)+dy*(full() and .65 or 1); G.setColor(c[1]*.53,c[2]*.40,c[3]*.32,(.18+r:random()*.32)*state.freckleOpacity/.55); local radius=(1.2+r:random()*2.8)*state.freckleSize; G.ellipse('fill',x,y,radius,radius*(.65+r:random()*.35)) end end
  G.setColor(1,1,1,1); G.setShader(shader); drawPart(5); drawPart(7); drawPart(8); if state.browFront==0 then drawPart(6) end; drawPart(3); drawPart(4); if state.browFront==1 then drawPart(6) end; drawPart(12); G.setShader();
@@ -91,35 +105,116 @@ local function switchMode(target)
 end
 local function save() if #assets[1]==0 then status='Instale primeiro o pacote de artes.'; return end; local stamp=os.date('%Y%m%d_%H%M%S'); render(); love.filesystem.createDirectory('exportados'); local data=canvas:newImageData(); -- Canvas uses premultiplied alpha; convert to straight alpha for PNG.
  data:mapPixel(function(x,y,r,g,b,a) if a>0 then return math.min(r/a,1),math.min(g/a,1),math.min(b/a,1),a end return 0,0,0,0 end); data:encode('png','exportados/avatar_'..stamp..'.png'); local lines={'mode='..mode}; for i,v in ipairs(selected) do lines[#lines+1]='part'..i..'='..v end; for k,v in pairs(colors) do lines[#lines+1]=k..'='..v end; for k,v in pairs(state) do lines[#lines+1]=k..'='..v end; love.filesystem.write('exportados/avatar_'..stamp..'.txt',table.concat(lines,'\n')); love.filesystem.write('ultimo.txt',table.concat(lines,'\n')); status='PNG e projeto salvos em exportados.' end
-local function loadLast() local s=love.filesystem.read('ultimo.txt'); if not s then status='Nenhum projeto salvo.';return end; local target=s:match('^mode=([^\n]+)') or 'Retrato'; if target=='Retrato' or target=='corpo_inteiro' then switchMode(target) end; for k,v in s:gmatch('([%w]+)=([^\n]+)') do local i=tonumber(k:match('^part(%d+)$')); if i and assets[i] then selected[i]=math.max(0,math.min(#assets[i],tonumber(v) or 0)) elseif colors[k] and v:match('^%x%x%x%x%x%x$') then colors[k]=v elseif state[k]~=nil and tonumber(v) then state[k]=tonumber(v) end end; if full() and selected[2]>0 then selected[3]=math.min(selected[2],#assets[3]) end; dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
+local function loadLast() local s=love.filesystem.read('ultimo.txt'); if not s then status='Nenhum projeto salvo.';return end; local target=s:match('^mode=([^\n]+)') or 'Retrato'; if target=='Retrato' or target=='corpo_inteiro' then switchMode(target) end; for k,v in s:gmatch('([%w]+)=([^\n]+)') do local i=tonumber(k:match('^part(%d+)$')); if i and assets[i] then selected[i]=math.max(0,math.min(#assets[i],tonumber(v) or 0)) elseif colors[k] and v:match('^%x%x%x%x%x%x$') then colors[k]=v elseif state[k]~=nil and tonumber(v) then state[k]=tonumber(v) end end; if full() and selected[2]>0 then selected[3]=math.min(selected[2],#assets[3]) end; state.eyeStyle=math.max(0,math.min(21,math.floor(state.eyeStyle+.5))); state.eyePupil=math.max(.15,math.min(.85,state.eyePupil)); state.eyeShine=math.max(0,math.min(1,state.eyeShine)); dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
 local function randomize() for i=1,#categories do selected[i]=#assets[i]>0 and love.math.random(#assets[i]) or 0 end; if love.math.random(2)==1 then selected[4]=0;selected[3]=math.min(selected[2],#assets[3]) else selected[2]=0;selected[3]=0 end; if love.math.random(2)==1 then selected[9]=0 else selected[10]=0;selected[11]=0 end; for _,n in ipairs(names) do if n~='skin' and n~='blushColor' and n~='lineColor' and n~='background' then colors[n]=string.format('%02X%02X%02X',love.math.random(45,240),love.math.random(45,240),love.math.random(45,240)) end end; dirty=true end
 function love.load()
  G.setDefaultFilter('linear','linear'); font=G.newFont(15); G.setFont(font)
  scan()
  local d=love.image.newImageData(1,1); d:setPixel(0,0,.5,.5,1,1); flat=G.newImage(d)
- shader=G.newShader('shaders/paint.glsl'); canvas=G.newCanvas(2000,2000); reset()
+ shader=G.newShader('shaders/paint.glsl'); previewShader=G.newShader('shaders/paint.glsl'); canvas=G.newCanvas(2000,2000); reset()
  if #assets[1]==0 then status='Instale o pacote privado de artes na pasta do projeto.' end
 end
 local function button(x,y,w,h,text,fn,active) local mx,my=love.mouse.getPosition(); local hover=mx>=x and mx<=x+w and my>=y and my<=y+h; G.setColor(active and .35 or hover and .22 or .14,active and .27 or hover and .24 or .16,active and .53 or hover and .32 or .22); G.rectangle('fill',x,y,w,h,7,7); G.setColor(active and .70 or .26,active and .58 or .29,active and .95 or .37);G.rectangle('line',x+.5,y+.5,w-1,h-1,7,7); G.setColor(.95,.95,1); G.printf(text,x,y+(h-15)/2,w,'center'); buttons[#buttons+1]={x,y,w,h,fn} end
 local function slider(x,y,w,label,key,min,max,step) G.setColor(.9,.9,.95); G.print(label..'  '..string.format('%.2f',state[key]),x,y); G.setColor(.25,.27,.34); G.rectangle('fill',x,y+23,w,8,4); G.setColor(.65,.55,.85); G.circle('fill',x+w*(state[key]-min)/(max-min),y+27,7); buttons[#buttons+1]={x,y+15,w,25,function(mx) local v=min+(max-min)*math.max(0,math.min(1,(mx-x)/w)); state[key]=step and math.floor(v/step+.5)*step or v;dirty=true end,true} end
-function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 0.8.1',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,104,34,'Pecas',function()tab=1;scroll=0 end,tab==1);button(x+108,15,104,34,'Cores',function()tab=2;scroll=0 end,tab==2);button(x+216,15,104,34,'Efeitos',function()tab=3;scroll=0 end,tab==3); local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
+local function eyeSection(x,y,label)
+ G.setColor(.78,.72,.96);G.print(label,x,y)
+ return y+25
+end
+local function irisCard(x,y,w,h,style)
+ if y+h<panelTop or y>panelBottom then return end
+ local mx,my=love.mouse.getPosition()
+ local hover=mx>=x and mx<=x+w and my>=y and my<=y+h
+ local active=state.eyeStyle==style.id
+ G.setColor(active and .24 or hover and .20 or .145,active and .18 or .16,active and .38 or .24)
+ G.rectangle('fill',x,y,w,h,8,8)
+ G.setColor(active and .75 or .33,active and .61 or .29,active and .98 or .43)
+ G.rectangle('line',x+.5,y+.5,w-1,h-1,8,8)
+ G.setColor(1,1,1)
+ G.setShader(previewShader)
+ previewShader:send('previewMode',1);previewShader:send('iris',rgb(colors[eyeColorTarget]))
+ previewShader:send('eyeStyle',style.id);previewShader:send('eyeShine',state.eyeShine);previewShader:send('eyePupil',state.eyePupil)
+ G.draw(flat,x+9,y+5,0,w-18,42)
+ G.setShader()
+ G.setColor(.95,.94,1);G.printf(style.name,x+1,y+50,w-2,'center')
+ if active then G.setColor(.78,.66,1);G.circle('fill',x+w-8,y+8,3) end
+ buttons[#buttons+1]={x,y,w,h,function()
+  state.eyeStyle=style.id;rawPreview=false;dirty=true
+  -- The first shape has no iris. Reveal the style using an open-eye shape.
+  if selected[5]<=1 and #assets[5]>=2 then selected[5]=math.min(4,#assets[5]);status='Formato com iris selecionado para visualizar o estilo.' end
+ end}
+end
+local function drawEyes(x,y)
+ y=eyeSection(x,y,'Formato dos olhos')
+ local n=#assets[5]
+ if n==0 then G.setColor(.7,.72,.78);G.print('Nenhum arquivo de olhos instalado.',x,y);y=y+28
+ else
+  local columns=6;local width=49
+  for i=0,n do
+   local idx=i
+   button(x+(i%columns)*(width+3),y+math.floor(i/columns)*36,width,32,i==0 and 'Off' or tostring(i),function()selected[5]=idx;dirty=true end,selected[5]==i)
+  end
+  y=y+math.ceil((n+1)/columns)*36+8
+ end
+ y=eyeSection(x,y,'Galeria de iris')
+ button(x,y,98,30,'Anime',function()eyeGroup='anime' end,eyeGroup=='anime')
+ button(x+104,y,98,30,'Classicos',function()eyeGroup='classic' end,eyeGroup=='classic')
+ button(x+208,y,106,30,'Todos',function()eyeGroup='all' end,eyeGroup=='all')
+ y=y+39
+ local list={}
+ for _,style in ipairs(irisStyles) do if eyeGroup=='all' or style.group==eyeGroup then list[#list+1]=style end end
+ local columns=3;local cw=100;local ch=75;local gap=7
+ for i,style in ipairs(list) do
+  irisCard(x+((i-1)%columns)*(cw+gap),y+math.floor((i-1)/columns)*(ch+gap),cw,ch,style)
+ end
+ y=y+math.ceil(#list/columns)*(ch+gap)+6
+ y=eyeSection(x,y,'Cor dos olhos')
+ button(x,y,153,33,'Esquerdo  #'..colors.iris,function()eyeColorTarget='iris';hexEdit='iris';hexBuffer='';love.keyboard.setTextInput(true) end,eyeColorTarget=='iris')
+ button(x+161,y,153,33,'Direito  #'..colors.irisRight,function()eyeColorTarget='irisRight';state.hetero=1;hexEdit='irisRight';hexBuffer='';love.keyboard.setTextInput(true);dirty=true end,eyeColorTarget=='irisRight')
+ y=y+38
+ if hexEdit=='iris' or hexEdit=='irisRight' then
+  G.setColor(.82,.76,.98);G.print('Digite HEX: '..hexBuffer..'_',x,y);y=y+24
+ end
+ local presets={'7B4D38','A96E39','78B5C7','68AA83','9669CB','CE445B','C8C9D9','283248'}
+ for i,c in ipairs(presets) do
+  local preset=c;local xx=x+(i-1)*39
+  button(xx,y,35,30,'',function()colors[eyeColorTarget]=preset;if eyeColorTarget=='irisRight' then state.hetero=1 end;hexEdit=nil;dirty=true end,colors[eyeColorTarget]==c)
+  G.setColor(rgb(c));G.rectangle('fill',xx+6,y+5,23,20,4,4)
+ end
+ y=y+39
+ button(x,y,314,32,state.hetero==1 and 'Cores independentes: SIM' or 'Cores independentes: NAO',function()state.hetero=1-state.hetero;if state.hetero==0 then eyeColorTarget='iris' end;dirty=true end,state.hetero==1)
+ y=y+41
+ button(x,y,314,32,'Cor personalizada (seletor completo)',function()tab=2;scroll=0;colorIndex=eyeColorTarget=='irisRight' and 10 or 3;hexEdit=nil end)
+ y=y+45
+ y=eyeSection(x,y,'Pupila e reflexos')
+ slider(x,y,310,'Tamanho da pupila','eyePupil',.15,.85);y=y+61
+ slider(x,y,310,'Intensidade dos reflexos','eyeShine',0,1);y=y+61
+ button(x,y,314,32,state.lineEyes==1 and 'Recolorir contorno: SIM' or 'Recolorir contorno: NAO',function()state.lineEyes=1-state.lineEyes;dirty=true end)
+ y=y+44
+ button(x,y,314,32,'Restaurar apenas os olhos',function()
+  state.eyeStyle=2;state.eyePupil=.48;state.eyeShine=.85;state.hetero=0;state.lineEyes=0
+  colors.iris=defaults[3];colors.irisRight=defaults[10];eyeColorTarget='iris';hexEdit=nil;dirty=true
+ end)
+ return y+42
+end
+function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 0.9',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
  if tab==1 then for i,c in ipairs(categories) do if i~=3 and (full() or i<13) then G.setColor(.9,.9,.95); G.print(i==2 and 'Cabelo em camadas' or c[1],x,y); button(x+160,y-4,35,30,'<',function()choose(i,-1)end); button(x+199,y-4,76,30,selected[i]..' / '..#assets[i],function()choose(i,1)end);button(x+279,y-4,35,30,'>',function()choose(i,1)end); y=y+43 end end; button(x,y,314,32,state.browFront==1 and 'Sobrancelha sobre cabelo' or 'Sobrancelha sob cabelo',function()state.browFront=1-state.browFront;dirty=true end); y=y+44; button(x,y,314,32,state.backgroundOn==1 and 'Fundo: cor solida' or 'Fundo: transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end)
  elseif tab==2 then
  local count=full() and #names or 12; for i=1,count do local n=names[i]; local xx=x+((i-1)%2)*157; local yy=y+math.floor((i-1)/2)*36; button(xx,yy,150,32,labels[i],function()colorIndex=i;hexEdit=nil;if n=='background' then state.backgroundOn=1;dirty=true end end,colorIndex==i); G.setColor(rgb(colors[n]));G.rectangle('fill',xx+5,yy+8,15,15,3) end
  y=y+math.ceil(count/2)*36+10; local n=names[colorIndex]; hsv=toHSV(rgb(colors[n])); local sx,sy=x,y; local sw,sh=280,145;
  for j=0,24 do for i=0,39 do G.setColor(rgb(fromHSV(hsv[1],i/39,1-j/24)));G.rectangle('fill',sx+i*sw/40,sy+j*sh/25,sw/40+1,sh/25+1) end end
- local function change(h,s,v) colors[n]=fromHSV(h,s,v); if n=='brow' then state.link=0 end;dirty=true end
+ local function change(h,s,v) colors[n]=fromHSV(h,s,v); if n=='brow' then state.link=0 elseif n=='irisRight' then state.hetero=1 end;dirty=true end
  G.setColor(1,1,1);G.circle('line',sx+hsv[2]*sw,sy+(1-hsv[3])*sh,6); buttons[#buttons+1]={sx,sy,sw,sh,function(mx,my)change(hsv[1],math.max(0,math.min(1,(mx-sx)/sw)),1-math.max(0,math.min(1,(my-sy)/sh)))end,true};
  for i=0,59 do G.setColor(rgb(fromHSV(i/60,1,1)));G.rectangle('fill',sx+i*sw/60,sy+155,sw/60+1,18) end; G.setColor(1,1,1);G.rectangle('line',sx+hsv[1]*sw-3,sy+153,6,22);buttons[#buttons+1]={sx,sy+150,sw,28,function(mx)change(math.max(0,math.min(.9999,(mx-sx)/sw)),math.max(.35,hsv[2]),math.max(.45,hsv[3]))end,true};
- y=sy+185; for i,c in ipairs({'F2C6A8','A66D4D','654335','EAC6D7','BBA2D8','609AB0','FFFFFF','222222'}) do local xx=x+(i-1)*38;button(xx,y,34,28,'',function()colors[n]=c;if n=='brow' then state.link=0 end;dirty=true end);G.setColor(rgb(c));G.rectangle('fill',xx+3,y+3,28,22,3) end
+ y=sy+185; for i,c in ipairs({'F2C6A8','A66D4D','654335','EAC6D7','BBA2D8','609AB0','FFFFFF','222222'}) do local xx=x+(i-1)*38;button(xx,y,34,28,'',function()colors[n]=c;if n=='brow' then state.link=0 elseif n=='irisRight' then state.hetero=1 end;dirty=true end);G.setColor(rgb(c));G.rectangle('fill',xx+3,y+3,28,22,3) end
  y=y+38;button(x,y,314,32,hexEdit==n and ('>'..hexBuffer) or ('#'..colors[n]..'  (editar HEX)'),function()hexEdit=n;hexBuffer='';love.keyboard.setTextInput(true)end);y=y+40; if n=='background' then button(x,y,314,32,state.backgroundOn==1 and 'Fundo solido: ATIVO' or 'Fundo transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end,state.backgroundOn==1) else button(x,y,314,32,state.link==1 and 'Sobrancelha segue cabelo: SIM' or 'Sobrancelha segue cabelo: NAO',function()state.link=1-state.link;dirty=true end) end; y=y+44
 
- else local modes={'Original','Uniforme','Cor da peca'}; button(x,y,314,32,'Contornos: '..modes[state.lineMode+1],function()state.lineMode=(state.lineMode+1)%3;dirty=true end);y=y+40;slider(x,y,310,'Tolerancia contornos','lineTolerance',.02,.24);y=y+61;button(x,y,314,32,'Alterar olhos: '..(state.lineEyes==1 and 'SIM' or 'NAO'),function()state.lineEyes=1-state.lineEyes;dirty=true end);y=y+40;button(x,y,314,32,'Alterar boca: '..(state.lineMouth==1 and 'SIM' or 'NAO'),function()state.lineMouth=1-state.lineMouth;dirty=true end);y=y+40; button(x,y,314,32,rawPreview and 'PNG original: SIM' or 'PNG original: NAO',function()rawPreview=not rawPreview;dirty=true end);y=y+40; local styles={'Plano','Classico','Degrade','Cristal','Estrela','Felino','Brilhante','Coracao','Abismo','Galaxia','Anel','Solar','Gelo','Hipnose'}; button(x,y,314,32,'Iris: '..styles[state.eyeStyle+1],function()state.eyeStyle=(state.eyeStyle+1)%#styles;dirty=true end);y=y+40;button(x,y,314,32,state.hetero==1 and 'Heterocromia: SIM' or 'Heterocromia: NAO',function()state.hetero=1-state.hetero;dirty=true end);y=y+42;slider(x,y,310,'Reflexos','eyeShine',0,1);y=y+61;slider(x,y,310,'Pupila','eyePupil',.15,.85);y=y+61;for _,s in ipairs({{'Direcao luz','angle',0,360,1},{'Intensidade luz','power',0,1},{'Volume','volume',0,1},{'Rubor','blush',0,1},{'Dispersao','spread',.02,.15},{'Sardas','freckles',0,100,1},{'Opacidade sardas','freckleOpacity',0,1},{'Tamanho sardas','freckleSize',.3,2},{'Brilho suave','gloss',0,1},{'Sombra cartoon','cel',0,1},{'Tom quente','warmth',-1,1}}) do slider(x,y,310,unpack(s));y=y+61 end; button(x,y,314,32,'Redistribuir sardas',function()state.seed=state.seed+1;dirty=true end); y=y+45; local cx,cy=x+155,y+48; G.setColor(.25,.26,.35);G.circle('fill',cx,cy,45);local a=math.rad(state.angle);G.setColor(1,.9,.65);G.circle('fill',cx+math.cos(a)*36,cy+math.sin(a)*36,8);buttons[#buttons+1]={cx-45,cy-45,90,90,function(mx,my)state.angle=(math.deg(math.atan2(my-cy,mx-cx))+360)%360;dirty=true end,true} end
- maxScroll=math.max(0,y+scroll+105-panelBottom); G.setScissor(); button(px,py-38,42,30,'-',function()zoom=math.max(.5,zoom-.25)end);button(px+46,py-38,92,30,math.floor(zoom*100)..'%',function()zoom=1;panX=0;panY=0 end);button(px+142,py-38,42,30,'+',function()zoom=math.min(4,zoom+.25)end); button(px+190,py-38,110,30,state.backgroundOn==1 and 'Fundo solido' or 'Sem fundo',function()tab=2;scroll=0;colorIndex=12;state.backgroundOn=1;dirty=true end,state.backgroundOn==1); local by=h-48; button(15,by,120,34,'Aleatorio',randomize);button(142,by,100,34,'Reiniciar',reset);button(249,by,130,34,'Salvar PNG',save);button(386,by,130,34,'Restaurar',loadLast);button(523,by,140,34,'Abrir pasta',function()love.system.openURL('file://'..love.filesystem.getSaveDirectory())end);G.setColor(.85,.85,.9);G.print(status,15,h-76) end
+ elseif tab==3 then y=drawEyes(x,y)
+ else local modes={'Original','Uniforme','Cor da peca'}; button(x,y,314,32,'Contornos: '..modes[state.lineMode+1],function()state.lineMode=(state.lineMode+1)%3;dirty=true end);y=y+40;slider(x,y,310,'Tolerancia contornos','lineTolerance',.02,.24);y=y+61;button(x,y,314,32,'Alterar boca: '..(state.lineMouth==1 and 'SIM' or 'NAO'),function()state.lineMouth=1-state.lineMouth;dirty=true end);y=y+40; button(x,y,314,32,rawPreview and 'PNG original: SIM' or 'PNG original: NAO',function()rawPreview=not rawPreview;dirty=true end);y=y+40; for _,s in ipairs({{'Direcao luz','angle',0,360,1},{'Intensidade luz','power',0,1},{'Volume','volume',0,1},{'Rubor','blush',0,1},{'Dispersao','spread',.02,.15},{'Sardas','freckles',0,100,1},{'Opacidade sardas','freckleOpacity',0,1},{'Tamanho sardas','freckleSize',.3,2},{'Brilho suave','gloss',0,1},{'Sombra cartoon','cel',0,1},{'Tom quente','warmth',-1,1}}) do slider(x,y,310,unpack(s));y=y+61 end; button(x,y,314,32,'Redistribuir sardas',function()state.seed=state.seed+1;dirty=true end); y=y+45; local cx,cy=x+155,y+48; G.setColor(.25,.26,.35);G.circle('fill',cx,cy,45);local a=math.rad(state.angle);G.setColor(1,.9,.65);G.circle('fill',cx+math.cos(a)*36,cy+math.sin(a)*36,8);buttons[#buttons+1]={cx-45,cy-45,90,90,function(mx,my)state.angle=(math.deg(math.atan2(my-cy,mx-cx))+360)%360;dirty=true end,true} end
+ maxScroll=math.max(0,y+scroll+(tab==3 and 12 or 105)-panelBottom); scroll=math.min(scroll,maxScroll); G.setScissor(); button(px,py-38,42,30,'-',function()zoom=math.max(.5,zoom-.25)end);button(px+46,py-38,92,30,math.floor(zoom*100)..'%',function()zoom=1;panX=0;panY=0 end);button(px+142,py-38,42,30,'+',function()zoom=math.min(4,zoom+.25)end); button(px+190,py-38,110,30,state.backgroundOn==1 and 'Fundo solido' or 'Sem fundo',function()tab=2;scroll=0;colorIndex=12;state.backgroundOn=1;dirty=true end,state.backgroundOn==1); local by=h-48; button(15,by,120,34,'Aleatorio',randomize);button(142,by,100,34,'Reiniciar',reset);button(249,by,130,34,'Salvar PNG',save);button(386,by,130,34,'Restaurar',loadLast);button(523,by,140,34,'Abrir pasta',function()love.system.openURL('file://'..love.filesystem.getSaveDirectory())end);G.setColor(.85,.85,.9);G.print(status,15,h-76) end
 local drag
-function love.mousepressed(x,y,b) if b==2 and x<G.getWidth()-350 then panning=true;return end; if b~=1 then return end; for i=#buttons,1,-1 do local a=buttons[i]; if (a[1]<G.getWidth()-350 or a[2]<55 and a[2]>=15 or y>=panelTop and y<=panelBottom) and x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y); if a[6] then drag=a[5] end;return end end end
+function love.mousepressed(x,y,b) if b==2 and x<G.getWidth()-350 then panning=true;return end; if b~=1 then return end; for i=#buttons,1,-1 do local a=buttons[i]; if (a[1]<G.getWidth()-350 or i<=panelHeaderCount or y>=panelTop and y<=panelBottom) and x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y); if a[6] then drag=a[5] end;return end end end
 function love.mousemoved(x,y,dx,dy) if panning then panX=panX+dx;panY=panY+dy elseif drag then drag(x,y) end end
 function love.mousereleased(x,y,b) if b==2 then panning=false else drag=nil end end
 function love.wheelmoved(x,y) local mx=love.mouse.getX(); if mx<G.getWidth()-350 then zoom=math.max(.5,math.min(4,zoom+y*.15)) else scroll=math.max(0,math.min(maxScroll,scroll-y*35)) end end
-function love.textinput(t) if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then colors[hexEdit]=v;if hexEdit=='brow' then state.link=0 end;hexEdit=nil;dirty=true end end end
+function love.textinput(t) if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then colors[hexEdit]=v;if hexEdit=='brow' then state.link=0 elseif hexEdit=='irisRight' then state.hetero=1 end;hexEdit=nil;dirty=true end end end
 function love.keypressed(k) if hexEdit then if k=='backspace' then hexBuffer=hexBuffer:sub(1,-2) elseif k=='escape' then hexEdit=nil;dirty=true end elseif k=='s' and love.keyboard.isDown('lctrl','rctrl') then save() end end

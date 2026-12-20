@@ -9,11 +9,9 @@ float lineMatch(vec3 c,vec3 k){return 1.0-smoothstep(lineTolerance*.25,lineToler
 extern vec3 irisRight;
 extern vec4 eyeLeftBox,eyeRightBox;
 extern float eyeStyle,eyeShine,eyePupil,hetero;
+extern float previewMode;
 float disk(vec2 p,vec2 center,vec2 radius){return 1.0-smoothstep(.85,1.0,length((p-center)/radius));}
-vec3 animeIris(vec2 uv,vec3 base){
- bool right=uv.x>faceCenter.x; vec4 b=right?eyeRightBox:eyeLeftBox;
- vec2 p=(uv-b.xy)/max(b.zw,vec2(.0001));
- if(right && hetero>.5)base=irisRight;
+vec3 irisPattern(vec2 p,vec3 base){
  if(eyeStyle<.5)return base;
  float r=length(p); float ang=atan(p.y,p.x);
  vec3 q=mix(base*.38,mix(base,vec3(1),.48),smoothstep(-.85,.9,p.y));
@@ -26,7 +24,44 @@ vec3 animeIris(vec2 uv,vec3 base){
  if(abs(eyeStyle-7.0)<.5){vec2 h=(p-vec2(0,-.05))*2.6;h.y=-h.y;float f=(dot(h,h)-1.0)*(dot(h,h)-1.0)*(dot(h,h)-1.0)-h.x*h.x*h.y*h.y*h.y;q=mix(q,mix(base,vec3(1),.75),1.0-smoothstep(-.04,.04,f));}
  float shine=max(disk(p,vec2(-.33,-.45),vec2(.23,.18)),disk(p,vec2(.37,.53),vec2(.10,.12)));
  if(abs(eyeStyle-6.0)<.5)shine=max(shine,max(disk(p,vec2(-.45,.48),vec2(.08)),disk(p,vec2(.45,-.24),vec2(.07))));
- if(eyeStyle>7.5){
+ // Original supernatural designs, independent of any existing anime character.
+ if(eyeStyle>13.5){
+  vec3 ink=base*.12; vec3 glow=mix(base,vec3(1),.73);
+  float rim=1.0-smoothstep(.025,.05,abs(r-.86));
+  q=mix(q,ink,rim*.85);
+  if(eyeStyle<14.5){ // Eclipse: a luminous asymmetric crescent
+   float crescent=disk(p,vec2(0),vec2(.76))*(1.0-disk(p,vec2(.27,-.12),vec2(.68)));
+   q=mix(base*.28,glow,crescent*.92);
+  }else if(eyeStyle<15.5){ // Vortex: three flowing energy ribbons
+   float wave=pow(.5+.5*cos(ang*3.0-r*13.0),8.0);
+   q=mix(base*.28,glow,wave*smoothstep(.23,.42,r)*(1.0-smoothstep(.83,.99,r)));
+  }else if(eyeStyle<16.5){ // Astral seal: four angular marks and an outer orbit
+   float sector=abs(sin(ang*2.0+.36));
+   float mark=(1.0-smoothstep(.12,.27,sector))*(1.0-smoothstep(.05,.16,abs(r-.63)));
+   q=mix(q,ink,mark*.95);q=mix(q,glow,rim*.68);
+  }else if(eyeStyle<17.5){ // Oracle: angular triangular light
+   float edge=abs(r-(.52+.14*cos(ang*3.0)));
+   q=mix(base*.36,glow,(1.0-smoothstep(.025,.085,edge))*.95);
+   q=mix(q,ink,smoothstep(.86,1.0,r));
+  }else if(eyeStyle<18.5){ // Spectral rift: paired split highlights
+   float slit=exp(-abs(p.x-.13*sin(p.y*8.0))*20.0);
+   float side=pow(.5+.5*cos(ang*6.0+r*4.0),6.0);
+   q=mix(base*.25,glow,max(slit*.8,side*.35));
+   pupil=disk(p,vec2(0,-.05),vec2(eyePupil*.23,eyePupil*1.18));
+  }else if(eyeStyle<19.5){ // Prism: asymmetrically lit radial facets
+   float facet=floor((ang+3.141593)/.698132);
+   float tone=.30+.62*fract(facet*.618033+r*.25);
+   q=mix(base*.22,glow,tone);
+  }else if(eyeStyle<20.5){ // Rune orbit: segmented radial marks
+   float rune=pow(max(0.0,cos(ang*7.0+.4)),14.0)*(1.0-smoothstep(.035,.12,abs(r-.68)));
+   float inner=1.0-smoothstep(.02,.045,abs(r-(.39+.045*sin(ang*3.0))));
+   q=mix(base*.35,glow,max(rune,inner*.75));
+  }else{ // Aurora: luminous bands
+   float band=pow(.5+.5*cos(p.y*15.0+sin(p.x*5.0)*2.4),4.0);
+   q=mix(base*.28,mix(base,vec3(.4,.95,.85),.6),band);
+  }
+  q=mix(q,ink,pupil);
+ }else if(eyeStyle>7.5){
  if(eyeStyle<8.5) q=mix(base*.15,base,smoothstep(.1,.95,r));
  else if(eyeStyle<9.5) q=mix(base*.25,mix(base,vec3(.95,.65,1),.55),.5+.5*sin(ang*5.0+r*9.0));
  else if(eyeStyle<10.5) q=mix(base*.2,base,smoothstep(.05,.12,abs(r-.65)));
@@ -36,6 +71,22 @@ vec3 animeIris(vec2 uv,vec3 base){
  q=mix(q,base*.06,pupil);
  }
  return mix(q,vec3(1),shine*eyeShine);
+}
+vec3 animeIris(vec2 uv,vec3 base){
+ bool right=uv.x>faceCenter.x; vec4 b=right?eyeRightBox:eyeLeftBox;
+ if(right && hetero>.5)base=irisRight;
+ return irisPattern((uv-b.xy)/max(b.zw,vec2(.0001)),base);
+}
+// Original thumbnail drawn by the same iris renderer as the character.
+vec4 irisPreview(vec2 uv){
+ vec2 p=(uv-vec2(.5,.5))*vec2(2.0,2.0);
+ float shape=1.0-smoothstep(.025,.055,abs(p.y)-.61*(1.0-p.x*p.x));
+ shape*=1.0-smoothstep(.91,.98,abs(p.x));
+ float r=length(p/vec2(.42,.85));
+ vec3 white=mix(vec3(.7,.73,.82),vec3(.98,.96,1),smoothstep(-.55,.55,p.y));
+ float alpha=1.0-smoothstep(.94,1.0,r);
+ vec3 q=mix(white,irisPattern(p/vec2(.42,.85),iris),alpha);
+ return vec4(q,shape);
 }
 extern Image normals;
 extern vec3 lightDir;
@@ -91,6 +142,7 @@ vec3 fullPaint(vec3 c,inout float material){
  return q;
 }
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
+ if(previewMode>.5)return irisPreview(uv)*color;
  vec4 p=Texel(tex,uv);vec3 c=p.rgb,q=c;float material=0.0;
  // Original red prints and neutral metal on full-body clothing are not dye slots.
  // The first two shorts explicitly use neutral grey as a folded fabric marker.

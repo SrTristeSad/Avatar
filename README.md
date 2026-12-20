@@ -1,4 +1,4 @@
-# Avatar Studio — 0.9
+# Avatar Studio — 0.9.1
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 
@@ -14,7 +14,7 @@ Sem o pacote artístico, a interface abre, mas não há personagens para montar.
 ## Editor
 
 - Alternador **Retrato / Corpo inteiro**, com seleções e cores independentes durante a sessão.
-- Cabelos em camadas selecionados em pares; cabelos completos são uma alternativa.
+- Cabelos em camadas selecionados em pares; cabelos completos são uma alternativa. A ordem autoral de composição é base corporal primeiro, cabelo de fundo depois, e cabelo da frente nas camadas superiores, nos dois catálogos.
 - Roupas completas são exclusivas em relação à combinação superior/inferior.
 - Calçados e meias disponíveis no corpo inteiro, conforme o catálogo instalado.
 - Cores: pele, cabelo, íris, acessórios, roupas, calçados e detalhes dos tecidos. Superior e inferior têm suas próprias três cores no modo corpo inteiro.

@@ -2,7 +2,7 @@ extern vec3 skin,hair,iris,brow,primary,secondary,third,accessory;
 extern int kind,linePart;
 extern float fullBody,fold;
 extern vec2 faceCenter,faceHalf;
-extern vec3 hairExtra,hairExtra2,clothAccent,clothWhite,clothGray,shoeDetail;
+extern vec3 hairExtra,hairExtra2,clothWhite,shoeDetail;
 extern vec3 lineColor;
 extern float lineMode,lineTolerance,lineEyes,lineMouth;
 float lineMatch(vec3 c,vec3 k){return 1.0-smoothstep(lineTolerance*.25,lineTolerance,distance(c,k));}
@@ -80,11 +80,10 @@ vec3 fullPaint(vec3 c,inout float material){
   if(kind==7){
    candidate(c,vec3(255,43,254)/255.0,shoeDetail,best,q,material);
   } else {
-   candidate(c,vec3(240,0,0)/255.0,clothAccent,best,q,material);
    // Neutral details are matched only near their original solid marker;
    // this avoids changing antialiased dark outlines.
-   if(distance(c,vec3(149.0/255.0))<.055)
-    candidate(c,vec3(149.0/255.0),fold>.5?mix(primary,vec3(1),.27):clothGray,best,q,material);
+   if(fold>.5 && distance(c,vec3(149.0/255.0))<.055)
+    candidate(c,vec3(149.0/255.0),mix(primary,vec3(1),.27),best,q,material);
    if(distance(c,vec3(1))<.05)
     candidate(c,vec3(1),clothWhite,best,q,material);
   }
@@ -93,6 +92,14 @@ vec3 fullPaint(vec3 c,inout float material){
 }
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  vec4 p=Texel(tex,uv);vec3 c=p.rgb,q=c;float material=0.0;
+ // Original red prints and neutral metal on full-body clothing are not dye slots.
+ // The first two shorts explicitly use neutral grey as a folded fabric marker.
+ if(fullBody>.5 && kind==5){
+  bool fixedRed=c.r>.10 && c.g<c.r*.16 && c.b<c.r*.16;
+  float chroma=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
+  bool fixedMetal=fold<.5 && chroma<.045 && c.r>.12 && c.r<.94;
+  if(fixedRed || fixedMetal)return p*color;
+ }
  if(fullBody>.5 && (kind==1 || kind==2 || kind==5 || kind==7 || kind==8)){q=fullPaint(c,material);}
  else if(kind==1){material=mask(c,vec3(1));q=change(q,c,vec3(1),skin);}
  else if(kind==2){material=max(mask(c,vec3(1,0,0)),mask(c,vec3(1,.502,0)));q=change(q,c,vec3(1,0,0),hair);q=change(q,c,vec3(1,.502,0),accessory);}

@@ -1,4 +1,4 @@
-# Avatar Studio — 0.8
+# Avatar Studio — 0.8.1
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 
@@ -18,6 +18,7 @@ Sem o pacote artístico, a interface abre, mas não há personagens para montar.
 - Roupas completas são exclusivas em relação à combinação superior/inferior.
 - Calçados e meias disponíveis no corpo inteiro, conforme o catálogo instalado.
 - Cores: pele, cabelo, íris, acessórios, roupas, calçados e detalhes dos tecidos. Superior e inferior têm suas próprias três cores no modo corpo inteiro.
+- Vermelho original da estampa e tons de cinza dos detalhes metálicos não são cores personalizáveis; a cor do tecido não os altera.
 - A dobra cinza nos dois primeiros shorts do corpo inteiro segue automaticamente a cor inferior principal, mais clara.
 - Efeitos, iluminação, contornos, pupila, heterocromia, sardas, rubor, zoom, panorâmica e fundo opcional.
 - Exportação PNG transparente em 2000 × 2000 e TXT com modo e seleção; restaurar mantém compatibilidade com o TXT antigo (retrato).

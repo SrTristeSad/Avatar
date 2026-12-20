@@ -1,16 +1,17 @@
 local G=love.graphics
 local categories={{'Corpo','corpos',1},{'Cabelo atras','cabelos/atras',2},{'Cabelo frente','cabelos/frente',2},{'Cabelo completo','cabelos/completos',2},{'Olhos','olhos',3},{'Sobrancelhas','sobrancelhas',4},{'Boca','bocas',6},{'Nariz','narizes',0},{'Roupa completa','roupas/completas',5},{'Parte superior','roupas/superiores',5},{'Parte inferior','roupas/inferiores',5},{'Acessorio','acessorios',8},{'Meias','meias',7},{'Calcados','calcados',7}}
 local names={'skin','hair','iris','brow','primary','secondary','third','accessory','blushColor','irisRight','lineColor','background','hairExtra','hairExtra2','clothWhite','shoePrimary','shoeSecondary','shoeThird','shoeDetail','upperPrimary','upperSecondary','upperThird','lowerPrimary','lowerSecondary','lowerThird'}
-local labels={'Pele','Cabelo','Iris','Sobrancelha','Roupa 1','Roupa 2','Roupa 3','Acessorio','Rubor','Iris direita','Contornos','Fundo','Enfeite cabelo 2','Enfeite cabelo 3','Branco roupa','Calcado 1','Calcado 2','Calcado 3','Detalhe calcado','Superior 1','Superior 2','Superior 3','Inferior 1','Inferior 2','Inferior 3'}
+local labels={'Pele','Cabelo','Iris','Sobrancelha','Roupa 1','Roupa 2','Roupa 3','Acessorio','Rubor','Iris direita','Contornos','Fundo','Enfeite cabelo 2','Enfeite cabelo 3','Branco roupa','Calcado 1','Calcado 2','Calcado 3','Detalhe / tenis 3','Superior 1','Superior 2','Superior 3','Inferior 1','Inferior 2','Inferior 3'}
 local defaults={'F2C6A8','9B6248','609AB0','79513E','BBA2D8','F5C6D3','EDE1C9','EAA1BD','D95F78','B681D4','352333','FFFFFF','FFCAEB','CAF8FF','FFFFFF','C2B1D7','F5C6D3','EDE1C9','E7A3CC','BBA2D8','F5C6D3','EDE1C9','BBA2D8','F5C6D3','EDE1C9'}
 local colors,selected,assets,buttons={},{},{},{}
-local rawPreview=false; local zoom=1; local state={backgroundOn=0,gloss=0,cel=0,warmth=0,freckleOpacity=.55,freckleSize=1,angle=315,power=0,blush=0,spread=0.065,freckles=0,seed=42,browY=0,browFront=1,link=1,volume=0.65,eyeStyle=2,eyeStyleRight=2,effectsEnabled=1,eyeShine=0.85,eyePupil=0.48,hetero=0,lineMode=0,lineTolerance=0.10,lineEyes=0,lineMouth=0}
+local rawPreview=false; local zoom=1; local state={backgroundOn=0,gloss=0,cel=0,warmth=0,freckleOpacity=.55,freckleSize=1,angle=315,power=0,blush=0,spread=0.065,freckles=0,seed=42,browY=0,browFront=1,link=1,volume=0.65,eyeStyle=2,eyeStyleRight=2,effectsEnabled=1,elevation=38,clothTexture=0,skinTexture=0,hairTexture=0,clothAmount=.45,skinAmount=.35,hairAmount=.45,textureScale=1.5,eyeShine=0.85,eyePupil=0.48,hetero=0,lineMode=0,lineTolerance=0.10,lineEyes=0,lineMouth=0}
 local shader,canvas,flat,dirty=true,nil,nil,true
 local previewShader
 local eyeGroup='classic'
 local eyePage='shape'
 local eyeThumbs={}
 local effectGroup='light'
+local textureTarget='cloth'
 local eyeColorTarget='iris'
 local panelHeaderCount=0
 local ninjaPalette={[30]='C9273C',[31]='B8223F',[32]='D33F48',[33]='AB94D1',[34]='DFDEED',[35]='71C8EF',[36]='EDB142',[37]='D96A35',[38]='E9C766'}
@@ -36,7 +37,7 @@ local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
 local function full() return mode=='corpo_inteiro' end
 local tab=1; local colorIndex=1; local hsv={0,0,1}; local function toHSV(c) local r,g,b=unpack(c); local v=math.max(r,g,b); local d=v-math.min(r,g,b); local h=0; if d>0 then if v==r then h=((g-b)/d)%6 elseif v==g then h=(b-r)/d+2 else h=(r-g)/d+4 end end; return {h/6,v==0 and 0 or d/v,v} end; local function fromHSV(h,s,v) local function f(n) local k=(n+h*6)%6; return v-v*s*math.max(0,math.min(k,4-k,1)) end; return string.format("%02X%02X%02X",math.floor(f(5)*255+.5),math.floor(f(3)*255+.5),math.floor(f(1)*255+.5)) end; local status=''; local hexEdit=nil; local hexBuffer=''; local font; local scroll=0; local maxScroll=0; local panelTop,panelBottom=0,0; local panX,panY=0,0; local panning=false
 local function rgb(s) s=(s..'000000'):sub(1,6); return {tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255} end
-local function reset() for i,n in ipairs(names) do colors[n]=defaults[i] end; for i=1,#categories do selected[i]=0 end; for _,i in ipairs({1,4,5,6,7,8,9,14}) do selected[i]=#assets[i]>0 and 1 or 0 end; zoom=1;panX=0;panY=0;rawPreview=false;state.backgroundOn=0;state.gloss=0;state.cel=0;state.warmth=0;state.freckleOpacity=.55;state.freckleSize=1;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0;state.eyeStyle=2;state.eyeStyleRight=2;state.effectsEnabled=1;state.eyeShine=.85;state.eyePupil=.48;state.hetero=0;state.power=0;state.volume=.65;state.angle=315;state.spread=.065;state.seed=42;state.blush=0;state.freckles=0;state.browY=0;state.link=1;state.browFront=1;dirty=true end
+local function reset() for i,n in ipairs(names) do colors[n]=defaults[i] end; for i=1,#categories do selected[i]=0 end; for _,i in ipairs({1,4,5,6,7,8,9,14}) do selected[i]=#assets[i]>0 and 1 or 0 end; zoom=1;panX=0;panY=0;rawPreview=false;state.backgroundOn=0;state.gloss=0;state.cel=0;state.warmth=0;state.freckleOpacity=.55;state.freckleSize=1;state.elevation=38;state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;state.clothAmount=.45;state.skinAmount=.35;state.hairAmount=.45;state.textureScale=1.5;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0;state.eyeStyle=2;state.eyeStyleRight=2;state.effectsEnabled=1;state.eyeShine=.85;state.eyePupil=.48;state.hetero=0;state.power=0;state.volume=.65;state.angle=315;state.spread=.065;state.seed=42;state.blush=0;state.freckles=0;state.browY=0;state.link=1;state.browFront=1;dirty=true end
 local function choose(i,d) local n=#assets[i]; if n==0 then return end; selected[i]=(selected[i]+d)%(n+1); if i==2 then selected[3]=math.min(selected[2],#assets[3]) end; if i==1 and selected[i]==0 then selected[i]=1 end; if selected[i]>0 then if i==4 then selected[2]=0;selected[3]=0 elseif i==2 or i==3 then selected[4]=0 elseif i==9 then selected[10]=0;selected[11]=0 elseif i==10 or i==11 then selected[9]=0 end end; dirty=true end
 local portraitEyes={{{0,0,1,1},{0,0,1,1}},{{0,0,1,1},{1148,786,1262,919}},{{828,786,938,917},{0,0,1,1}},{{833,788,945,918},{1149,785,1263,918}},{{828,786,938,917},{1152,783,1262,915}}}
 local wholeEyes={{{0,0,1,1},{0,0,1,1}},{{0,0,1,1},{972,478,1030,547}},{{799,479,857,548},{0,0,1,1}},{{801,481,859,549},{965,480,1024,548}},{{800,481,857,549},{968,479,1025,548}}}
@@ -72,6 +73,11 @@ local function drawPart(i)
  G.setShader(shader)
  local kind=categories[i][3]
  shader:send('kind',kind); shader:send('linePart',i)
+ shader:send('pairedShoe',full() and i==14 and selected[i]==3 and 1 or 0)
+ local material=kind==1 and 'skin' or kind==2 and 'hair' or kind==5 and 'cloth' or nil
+ shader:send('textureStyle',material and state.effectsEnabled==1 and state[material..'Texture'] or 0)
+ shader:send('textureAmount',material and state[material..'Amount'] or 0)
+ shader:send('textureScale',state.textureScale)
  local prefix=full() and (i==10 and 'upper' or i==11 and 'lower' or kind==7 and 'shoe') or nil
  for _,n in ipairs({'primary','secondary','third'}) do
   local key=prefix and prefix..n:sub(1,1):upper()..n:sub(2) or n
@@ -87,7 +93,7 @@ local function drawPart(i)
  shader:send('normals',a.normal); shader:send('hasNormal',a.normal~=flat and 1 or 0); shader:send('partBox',(full() and wholeBounds or portraitBounds)[i] or {.5,.5,.5,.5}); G.draw(a.img,0,0)
 end
 local function render()
- if not dirty then return end; dirty=false; releaseImages(); G.push('all'); G.setCanvas(canvas); G.setBlendMode('alpha','alphamultiply'); if state.backgroundOn==1 then local c=rgb(colors.background); G.clear(c[1],c[2],c[3],1) else G.clear(0,0,0,0) end; G.setColor(1,1,1,1); G.setShader(shader); for _,n in ipairs(names) do if n~='background' and shader:hasUniform(n) then shader:send(n,rgb(n=='brow' and state.link==1 and colors.hair or colors[n])) end end; local fx=state.effectsEnabled==1 and 1 or 0; for _,k in ipairs({'gloss','cel','warmth'}) do shader:send(k,state[k]*fx) end; local a=math.rad(state.angle); shader:send('lightDir',{math.cos(a)*0.8,math.sin(a)*0.8,0.6}); shader:send('strength',state.power*fx); shader:send('volume',state.volume); shader:send('blush',state.blush*fx); shader:send('spread',state.spread); shader:send('eyeStyle',state.eyeStyle); shader:send('eyeStyleRight',state.eyeStyleRight); shader:send('eyeShine',state.eyeShine); shader:send('eyePupil',state.eyePupil); shader:send('hetero',state.hetero); for _,k in ipairs({'lineMode','lineTolerance','lineEyes','lineMouth'}) do shader:send(k,k=='lineMode' and state[k]*fx or state[k]) end;
+ if not dirty then return end; dirty=false; releaseImages(); G.push('all'); G.setCanvas(canvas); G.setBlendMode('alpha','alphamultiply'); if state.backgroundOn==1 then local c=rgb(colors.background); G.clear(c[1],c[2],c[3],1) else G.clear(0,0,0,0) end; G.setColor(1,1,1,1); G.setShader(shader); for _,n in ipairs(names) do if n~='background' and shader:hasUniform(n) then shader:send(n,rgb(n=='brow' and state.link==1 and colors.hair or colors[n])) end end; local fx=state.effectsEnabled==1 and 1 or 0; for _,k in ipairs({'gloss','cel','warmth'}) do shader:send(k,state[k]*fx) end; local a,e=math.rad(state.angle),math.rad(state.elevation); shader:send('lightDir',{math.cos(a)*math.cos(e),math.sin(a)*math.cos(e),math.sin(e)}); shader:send('strength',state.power*fx); shader:send('volume',state.volume); shader:send('blush',state.blush*fx); shader:send('spread',state.spread); shader:send('eyeStyle',state.eyeStyle); shader:send('eyeStyleRight',state.eyeStyleRight); shader:send('eyeShine',state.eyeShine); shader:send('eyePupil',state.eyePupil); shader:send('hetero',state.hetero); for _,k in ipairs({'lineMode','lineTolerance','lineEyes','lineMouth'}) do shader:send(k,k=='lineMode' and state[k]*fx or state[k]) end;
  shader:send('previewMode',0); shader:send('fullBody',full() and 1 or 0); shader:send('faceCenter',full() and {.455,.25} or {.522,.385}); shader:send('faceHalf',full() and {.15,.145} or {.24,.245});
  -- The author's artwork is aligned to the body-first layering convention.
  drawPart(1); drawPart(2); drawPart(13); drawPart(11); drawPart(10); drawPart(9); drawPart(14); G.setShader();
@@ -125,7 +131,12 @@ local function switchMode(target)
 end
 local function save() if #assets[1]==0 then status='Instale primeiro o pacote de artes.'; return end; local stamp=os.date('%Y%m%d_%H%M%S'); render(); love.filesystem.createDirectory('exportados'); local data=canvas:newImageData(); -- Canvas uses premultiplied alpha; convert to straight alpha for PNG.
  data:mapPixel(function(x,y,r,g,b,a) if a>0 then return math.min(r/a,1),math.min(g/a,1),math.min(b/a,1),a end return 0,0,0,0 end); data:encode('png','exportados/avatar_'..stamp..'.png'); local lines={'mode='..mode}; for i,v in ipairs(selected) do lines[#lines+1]='part'..i..'='..v end; for k,v in pairs(colors) do lines[#lines+1]=k..'='..v end; for k,v in pairs(state) do lines[#lines+1]=k..'='..v end; love.filesystem.write('exportados/avatar_'..stamp..'.txt',table.concat(lines,'\n')); love.filesystem.write('ultimo.txt',table.concat(lines,'\n')); status='PNG e projeto salvos em exportados.' end
-local function loadLast() local s=love.filesystem.read('ultimo.txt'); if not s then status='Nenhum projeto salvo.';return end; local legacy=not s:match('^mode='); local target=s:match('^mode=([^\n]+)') or 'Retrato'; if target=='Retrato' or target=='corpo_inteiro' then switchMode(target) end; for k,v in s:gmatch('([%w]+)=([^\n]+)') do local i=tonumber(k:match('^part(%d+)$')); if i and assets[i] then selected[i]=math.max(0,math.min(#assets[i],tonumber(v) or 0)) elseif colors[k] and v:match('^%x%x%x%x%x%x$') then colors[k]=v elseif state[k]~=nil and tonumber(v) then state[k]=tonumber(v) end end; if full() and selected[2]>0 then selected[3]=math.min(selected[2],#assets[3]) end; rawPreview=false; if not s:find('effectsEnabled=',1,true) then state.effectsEnabled=1 end; if not s:find('eyeStyleRight=',1,true) then state.eyeStyleRight=state.eyeStyle end; if legacy then if state.eyeStyle>=14 then state.eyeStyle=state.eyeStyle+8 end; if state.eyeStyleRight>=14 then state.eyeStyleRight=state.eyeStyleRight+8 end end; state.eyeStyle=math.max(0,math.min(38,math.floor(state.eyeStyle+.5))); state.eyeStyleRight=math.max(0,math.min(38,math.floor(state.eyeStyleRight+.5))); state.eyePupil=math.max(.15,math.min(.85,state.eyePupil)); state.eyeShine=math.max(0,math.min(1,state.eyeShine)); dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
+local function loadLast() local s=love.filesystem.read('ultimo.txt'); if not s then status='Nenhum projeto salvo.';return end; local legacy=not s:match('^mode='); local target=s:match('^mode=([^\n]+)') or 'Retrato'; if target=='Retrato' or target=='corpo_inteiro' then switchMode(target) end; for k,v in s:gmatch('([%w]+)=([^\n]+)') do local i=tonumber(k:match('^part(%d+)$')); if i and assets[i] then selected[i]=math.max(0,math.min(#assets[i],tonumber(v) or 0)) elseif colors[k] and v:match('^%x%x%x%x%x%x$') then colors[k]=v elseif state[k]~=nil and tonumber(v) then state[k]=tonumber(v) end end; if full() and selected[2]>0 then selected[3]=math.min(selected[2],#assets[3]) end; rawPreview=false; if not s:find('effectsEnabled=',1,true) then state.effectsEnabled=1 end; if not s:find('eyeStyleRight=',1,true) then state.eyeStyleRight=state.eyeStyle end; if legacy then if state.eyeStyle>=14 then state.eyeStyle=state.eyeStyle+8 end; if state.eyeStyleRight>=14 then state.eyeStyleRight=state.eyeStyleRight+8 end end; state.eyeStyle=math.max(0,math.min(38,math.floor(state.eyeStyle+.5))); state.eyeStyleRight=math.max(0,math.min(38,math.floor(state.eyeStyleRight+.5))); state.eyePupil=math.max(.15,math.min(.85,state.eyePupil)); state.eyeShine=math.max(0,math.min(1,state.eyeShine)); for _,k in ipairs({'clothTexture','skinTexture','hairTexture','clothAmount','skinAmount','hairAmount','textureScale','elevation'}) do
+ local fallback=({clothTexture=0,skinTexture=0,hairTexture=0,clothAmount=.45,skinAmount=.35,hairAmount=.45,textureScale=1.5,elevation=38})[k]
+ local v=s:match('\n'..k..'=([^\n]+)');state[k]=tonumber(v) or fallback
+ end; for _,k in ipairs({'clothTexture','skinTexture','hairTexture'}) do state[k]=math.max(0,math.min(3,math.floor(state[k]+.5))) end
+ for _,k in ipairs({'clothAmount','skinAmount','hairAmount'}) do state[k]=math.max(0,math.min(1,state[k])) end
+ state.textureScale=math.max(.7,math.min(3,state.textureScale));state.elevation=math.max(15,math.min(85,state.elevation));dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
 local function randomize() for i=1,#categories do selected[i]=#assets[i]>0 and love.math.random(#assets[i]) or 0 end; if love.math.random(2)==1 then selected[4]=0;selected[3]=math.min(selected[2],#assets[3]) else selected[2]=0;selected[3]=0 end; if love.math.random(2)==1 then selected[9]=0 else selected[10]=0;selected[11]=0 end; for _,n in ipairs(names) do if n~='skin' and n~='blushColor' and n~='lineColor' and n~='background' then colors[n]=string.format('%02X%02X%02X',love.math.random(45,240),love.math.random(45,240),love.math.random(45,240)) end end; dirty=true end
 function love.load()
  G.setDefaultFilter('linear','linear'); font=G.newFont(15); G.setFont(font)
@@ -147,7 +158,7 @@ local function colorChanged(n)
 end
 local function slider(x,y,w,label,key,min,max,step)
  local value=state[key]
- local suffix=key=='angle' and string.format('%d graus',value) or step==1 and string.format('%d',value) or (min==0 and max==1 or min==-1 and max==1) and string.format('%d%%',math.floor(value*100+.5)) or string.format('%.2f',value)
+ local suffix=(key=='angle' or key=='elevation') and string.format('%d graus',value) or step==1 and string.format('%d',value) or (min==0 and max==1 or min==-1 and max==1) and string.format('%d%%',math.floor(value*100+.5)) or string.format('%.2f',value)
  G.setColor(.89,.90,.96);G.print(label,x,y);G.setColor(.73,.65,.95);G.printf(suffix,x,y,w,'right')
  local t=math.max(0,math.min(1,(value-min)/(max-min)))
  G.setColor(.24,.26,.34);G.rectangle('fill',x,y+25,w,7,4,4)
@@ -158,7 +169,7 @@ local function slider(x,y,w,label,key,min,max,step)
   state[key]=step and math.floor(v/step+.5)*step or v
   if key~='eyePupil' and key~='eyeShine' then
    enableEffects()
-   if (key=='angle' or key=='volume') and state.power==0 then state.power=.65 end
+   if (key=='angle' or key=='volume' or key=='elevation') and state.power==0 then state.power=.65 end
    if key=='spread' and state.blush==0 then state.blush=.65 end
    if (key=='freckleOpacity' or key=='freckleSize') and state.freckles==0 then state.freckles=28 end
    if key=='lineTolerance' and state.lineMode==0 then state.lineMode=1 end
@@ -292,11 +303,11 @@ end
 local function resetEffects()
  state.power=0;state.volume=.65;state.angle=315;state.gloss=0;state.cel=0;state.warmth=0
  state.blush=0;state.spread=.065;state.freckles=0;state.freckleOpacity=.55;state.freckleSize=1
- state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0
+ state.elevation=38;state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;state.clothAmount=.45;state.skinAmount=.35;state.hairAmount=.45;state.textureScale=1.5;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0
  enableEffects()
 end
 local function lightPreset(which)
- state.angle=315;state.volume=.8;state.warmth=0
+ state.angle=315;state.elevation=38;state.volume=.8;state.warmth=0
  if which=='flat' then state.power=0;state.gloss=0;state.cel=0
  elseif which=='soft' then state.power=.65;state.gloss=.35;state.cel=0
  elseif which=='cartoon' then state.power=.75;state.gloss=.18;state.cel=.85
@@ -308,8 +319,10 @@ local function drawEffects(x,y)
  button(x,y,153,34,'Com efeitos',function()enableEffects()end,state.effectsEnabled==1 and not rawPreview)
  button(x+161,y,153,34,'Sem efeitos',function()state.effectsEnabled=0;rawPreview=false;dirty=true end,state.effectsEnabled==0 and not rawPreview)
  y=y+43
- for j,g in ipairs({{'light','Luz'},{'skin','Pele'},{'lines','Contornos'},{'advanced','Opcoes'}}) do
-  local key=g[1];button(x+(j-1)*80,y,76,30,g[2],function()effectGroup=key;scroll=0 end,effectGroup==key)
+ for j,g in ipairs({{'light','Luz'},{'skin','Pele'},{'lines','Contornos'},{'textures','Texturas'},{'advanced','Opcoes'}}) do
+  local key=g[1];local widths={52,52,82,72,50};local off=0
+  for k=1,j-1 do off=off+widths[k]+3 end
+  button(x+off,y,widths[j],30,g[2],function()effectGroup=key;scroll=0 end,effectGroup==key)
  end
  y=y+40
  if effectGroup=='light' then
@@ -319,10 +332,26 @@ local function drawEffects(x,y)
   y=y+83
   slider(x,y,310,'Intensidade da luz','power',0,1);y=y+51
   slider(x,y,310,'Direcao da luz','angle',0,360,1);y=y+51
+  slider(x,y,310,'Altura da luz','elevation',15,85,1);y=y+51
   slider(x,y,310,'Relevo / volume','volume',0,1);y=y+51
   slider(x,y,310,'Brilho','gloss',0,1);y=y+51
   slider(x,y,310,'Sombra cartoon','cel',0,1);y=y+51
   slider(x,y,310,'Temperatura: fria / quente','warmth',-1,1);y=y+51
+ elseif effectGroup=='textures' then
+  y=eyeSection(x,y,'Material')
+  for j,t in ipairs({{'cloth','Roupa'},{'skin','Pele'},{'hair','Cabelo'}}) do
+   local key=t[1];button(x+(j-1)*107,y,100,34,t[2],function()textureTarget=key end,textureTarget==key)
+  end
+  y=y+46
+  local sets={cloth={'Lisa','Trama','Jeans','Malha'},skin={'Lisa','Grao fino','Poros suaves','Papel'},hair={'Liso','Fios finos','Ondulado','Granulado'}}
+  local key=textureTarget..'Texture'
+  for j,label in ipairs(sets[textureTarget]) do
+   local index=j-1;button(x+((j-1)%2)*161,y+math.floor((j-1)/2)*37,153,32,label,function()state[key]=index;enableEffects()end,state[key]==index)
+  end
+  y=y+83
+  slider(x,y,310,'Intensidade da textura',textureTarget..'Amount',0,1);y=y+51
+  slider(x,y,310,'Escala das texturas','textureScale',.7,3);y=y+51
+  button(x,y,314,32,'Remover todas as texturas',function()state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;enableEffects()end);y=y+43
  elseif effectGroup=='skin' then
   y=eyeSection(x,y,'Rubor')
   slider(x,y,310,'Intensidade','blush',0,1);y=y+51
@@ -361,7 +390,7 @@ local function drawEffects(x,y)
  end
  return y
 end
-function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 1.1',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
+function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('OFICINA DE PERSONAGENS / 1.2',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
  if tab==1 then for i,c in ipairs(categories) do if i~=3 and (full() or i<13) then G.setColor(.9,.9,.95); G.print(i==2 and 'Cabelo em camadas' or c[1],x,y); button(x+160,y-4,35,30,'<',function()choose(i,-1)end); button(x+199,y-4,76,30,selected[i]..' / '..#assets[i],function()choose(i,1)end);button(x+279,y-4,35,30,'>',function()choose(i,1)end); y=y+43 end end; button(x,y,314,32,state.browFront==1 and 'Sobrancelha sobre cabelo' or 'Sobrancelha sob cabelo',function()state.browFront=1-state.browFront;dirty=true end); y=y+44; button(x,y,314,32,state.backgroundOn==1 and 'Fundo: cor solida' or 'Fundo: transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end)
  elseif tab==2 then
  local count=full() and #names or 12; for i=1,count do local n=names[i]; local xx=x+((i-1)%2)*157; local yy=y+math.floor((i-1)/2)*36; button(xx,yy,150,32,labels[i],function()colorIndex=i;hexEdit=nil;if n=='background' then state.backgroundOn=1;dirty=true end end,colorIndex==i); G.setColor(rgb(colors[n]));G.rectangle('fill',xx+5,yy+8,15,15,3) end

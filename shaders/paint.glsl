@@ -121,6 +121,7 @@ extern float hasNormal,volume;
 extern vec3 lightDir;
 extern float strength,blush,spread;
 extern float gloss,cel,warmth;
+extern float pairedShoe,textureStyle,textureAmount,textureScale;
 extern vec3 blushColor;
 float mask(vec3 c,vec3 k){return 1.0-smoothstep(0.015,0.16,distance(c,k));}
 // Recover mixed edge colors along the segment from dark ink to marker.
@@ -131,44 +132,123 @@ float coverage(vec3 c,vec3 k){
  return w*(1.0-smoothstep(.055,.19,err));
 }
 vec3 change(vec3 q,vec3 c,vec3 k,vec3 t){float w=max(mask(c,k),coverage(c,k));return clamp(q+w*(t-k),0.0,1.0);}
-// Choose a single marker instead of recoloring overlapping masks in sequence.
-void candidate(vec3 c,vec3 key,vec3 target,inout float best,inout vec3 result,inout float weight){
- float exact=distance(c,key);
- // Match solid markers first; proportional edges preserve the original ink weight.
- float w=clamp(dot(c,key)/max(dot(key,key),.001),0.0,1.0);
- float residual=distance(c,key*w);
- float score=exact<.025 ? exact*.2 : residual+.035;
- if(exact>.025 && (w<.12 || residual>.085))return;
- if(score<best){best=score;result=clamp(c+w*(target-key),0.0,1.0);weight=w;}
+// Recover a palette component from a mixture with the actual ink, rather
+// than subtracting a marker and leaving its hue in antialiased pixels.
+void candidate(vec3 c,vec3 key,vec3 target,vec3 ink,inout float best,inout vec3 result,inout float weight){
+ vec3 d=key-ink;
+ float w=clamp(dot(c-ink,d)/max(dot(d,d),.001),0.0,1.0);
+ float err=distance(c,ink+w*d);
+ if(err>.115 || w<.025)return;
+ if(err<best){best=err;result=mix(ink,target,w);weight=w;}
 }
-vec3 fullPaint(vec3 c,inout float material){
- float best=1.0;vec3 q=c;
+vec3 inkForPart(){
+ if(fullBody>.5)return kind==2?vec3(97,67,106)/255.0:vec3(0.0);
+ if(kind==2)return vec3(95,67,107)/255.0;
+ if(kind==5)return vec3(99,29,46)/255.0;
+ return vec3(46,0,6)/255.0;
+}
+vec3 materialPaint(vec3 c,inout float material){
+ vec3 q=c,ink=inkForPart();float best=1.0;
  if(kind==1){
-  // White and grey are the same skin material at different intensities.
-  float chroma=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
-  if(chroma<.045){float w=(c.r+c.g+c.b)/3.0;q=skin*w;material=w;}
+  if(fullBody>.5 && max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))<.045){
+   float w=(c.r+c.g+c.b)/3.0;material=w;return skin*w;
+  }
+  candidate(c,vec3(1),skin,ink,best,q,material);
  }else if(kind==2){
-  candidate(c,vec3(1,0,0),hair,best,q,material);
-  candidate(c,vec3(1,.502,0),accessory,best,q,material);
-  candidate(c,vec3(255,202,235)/255.0,hairExtra,best,q,material);
-  candidate(c,vec3(202,248,255)/255.0,hairExtra2,best,q,material);
+  candidate(c,vec3(1,0,0),hair,ink,best,q,material);
+  candidate(c,vec3(1,.502,0),accessory,ink,best,q,material);
+  if(fullBody>.5){
+   candidate(c,vec3(255,202,235)/255.0,hairExtra,ink,best,q,material);
+   candidate(c,vec3(202,248,255)/255.0,hairExtra2,ink,best,q,material);
+  }
  }else if(kind==5 || kind==7 || kind==8){
-  candidate(c,vec3(1,1,0),primary,best,q,material);
-  candidate(c,vec3(1,0,1),secondary,best,q,material);
-  candidate(c,vec3(0,1,1),third,best,q,material);
-  candidate(c,vec3(1,.502,0),accessory,best,q,material);
+  vec3 second=(kind==7 && pairedShoe>.5)?shoeDetail:secondary;
+  candidate(c,vec3(1,1,0),primary,ink,best,q,material);
+  candidate(c,vec3(1,0,1),second,ink,best,q,material);
+  candidate(c,vec3(0,1,1),third,ink,best,q,material);
+  if(fullBody<.5)candidate(c,vec3(1,.502,0),accessory,ink,best,q,material);
   if(kind==7){
-   candidate(c,vec3(255,43,254)/255.0,shoeDetail,best,q,material);
-  } else {
-   // Neutral details are matched only near their original solid marker;
-   // this avoids changing antialiased dark outlines.
+   candidate(c,vec3(255,43,254)/255.0,shoeDetail,ink,best,q,material);
+  }else if(fullBody>.5){
    if(fold>.5 && distance(c,vec3(149.0/255.0))<.055)
-    candidate(c,vec3(149.0/255.0),mix(primary,vec3(1),.27),best,q,material);
-   if(distance(c,vec3(1))<.05)
-    candidate(c,vec3(1),clothWhite,best,q,material);
+    candidate(c,vec3(149.0/255.0),mix(primary,vec3(1),.27),ink,best,q,material);
+   if(distance(c,vec3(1))<.05)candidate(c,vec3(1),clothWhite,ink,best,q,material);
+  }
+  // Recover mixtures across two adjacent flat dyes (including the ribbon).
+  // CMY basis plus dark ink; normalize the original ink contribution.
+  vec3 v=c-ink;
+  float total=(v.r+v.g+v.b)/max(2.0-ink.r-ink.g-ink.b,.1);
+  vec3 m=c-ink*(1.0-total);
+  vec3 w=vec3(m.r+m.g-m.b,m.r+m.b-m.g,m.g+m.b-m.r)*.5;
+  if(min(w.x,min(w.y,w.z))>-.018 && total>.035 && total<1.04){
+   w=max(w,vec3(0));float sum=w.x+w.y+w.z;
+   if(sum>1.0)w/=sum;
+   vec3 reconstructed=ink*(1.0-min(sum,1.0))+vec3(w.x+w.y,w.x+w.z,w.y+w.z);
+   float err=distance(c,reconstructed);
+   // Do not steal solid nearby special markers (e.g. the pink sneaker).
+   if(err+.012<best && max(w.x,max(w.y,w.z))<sum-.018){
+    material=min(sum,1.0);q=ink*(1.0-material)+w.x*primary+w.y*second+w.z*third;
+   }
   }
  }
  return q;
+}
+// Local silhouette and seam relief: the normal turns around each actual limb,
+// shoe, hair lock and garment boundary instead of a single canvas-sized sphere.
+float surfaceSample(Image tex,vec2 uv){
+ vec4 p=Texel(tex,uv);float peak=max(p.r,max(p.g,p.b));
+ return p.a*(.35+.65*smoothstep(.025,.28,peak));
+}
+vec3 surfaceNormal(Image tex,vec2 uv){
+ vec2 dx=vec2(.012,0),dy=vec2(0,.012);
+ vec2 narrow=vec2(surfaceSample(tex,uv-dx)-surfaceSample(tex,uv+dx),surfaceSample(tex,uv-dy)-surfaceSample(tex,uv+dy));
+ dx*=2.3;dy*=2.3;
+ vec2 wide=vec2(surfaceSample(tex,uv-dx)-surfaceSample(tex,uv+dx),surfaceSample(tex,uv-dy)-surfaceSample(tex,uv+dy));
+ vec2 slopes=narrow*.57+wide*.70;
+ // Rounded sections with independent centres; left and right feet/limbs
+ // must not share the same body-wide horizontal gradient.
+ vec2 localP=(uv-partBox.xy)/max(partBox.zw,vec2(.04));
+ vec2 curve=clamp(localP,vec2(-1),vec2(1))*.20;
+ if(kind==1){
+  vec2 f=(uv-faceCenter)/faceHalf;
+  if(uv.y<faceCenter.y+faceHalf.y*.75)curve=clamp(f,vec2(-1),vec2(1))*.68;
+  else if(fullBody>.5){
+   float side=uv.x<.455?-1.0:1.0;
+   float arm=.455+side*(.074+max(uv.y-.39,0.0)*.36);
+   float leg=.455+side*.041;
+   float center=uv.y>.63?leg:(abs(uv.x-.455)>.077?arm:.455);
+   float width=uv.y>.63?.031:(abs(uv.x-.455)>.077?.026:.082);
+   curve=vec2(clamp((uv.x-center)/width,-1.0,1.0)*.42,0);
+  }
+ }else if(fullBody>.5 && kind==7){
+  float center=uv.x<.455?.415:.495;
+  curve=vec2(clamp((uv.x-center)/.035,-1.0,1.0)*.42,clamp(localP.y,-1.0,1.0)*.25);
+ }
+ vec3 n=normalize(vec3(curve+slopes,1.0));
+ if(hasNormal>.5){
+  vec3 mapN=Texel(normals,uv).rgb*2.0-1.0;
+  if(length(mapN)>.05)n=normalize(mix(n,normalize(mapN),.48));
+ }
+ return n;
+}
+float grain(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float texturePattern(vec2 uv){
+ vec2 p=uv*2000.0/max(textureScale,.5);
+ float noise=grain(floor(p*.5))-.5;
+ if(kind==5){
+  if(textureStyle<1.5)return sin(p.x*1.2)*sin(p.y*1.2)*.65+noise*.35;
+  if(textureStyle<2.5)return sin((p.x+p.y)*1.1)*.52+sin((p.x-p.y)*.40)*.22+noise*.26;
+  return sin(p.y*.62+sin(p.x*.8)*1.4)*.72+noise*.28;
+ }
+ if(kind==1){
+  if(textureStyle<1.5)return noise*.7;
+  if(textureStyle<2.5)return (grain(floor(p*.18))-.5)*.7+noise*.3;
+  return sin(p.x*.23)*sin(p.y*.19)*.35+noise*.35;
+ }
+ // Hair: subtle strand patterns; no painted pixels outside the hair.
+ if(textureStyle<1.5)return sin(p.x*.72+sin(p.y*.037)*2.0)*.65+noise*.18;
+ if(textureStyle<2.5)return sin(p.x*.35+sin(p.y*.065)*2.7)*.75;
+ return sin(p.x*1.4+sin(p.y*.025)*1.6)*.35+noise*.45;
 }
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  if(previewMode>1.5){
@@ -185,45 +265,34 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
   bool fixedMetal=fold<.5 && chroma<.045 && c.r>.20 && c.r<.94;
   if(fixedRed || fixedMetal)return p*color;
  }
- if(fullBody>.5 && (kind==1 || kind==2 || kind==5 || kind==7 || kind==8)){q=fullPaint(c,material);}
- else if(kind==1){material=mask(c,vec3(1));q=change(q,c,vec3(1),skin);}
- else if(kind==2){material=max(mask(c,vec3(1,0,0)),mask(c,vec3(1,.502,0)));q=change(q,c,vec3(1,0,0),hair);q=change(q,c,vec3(1,.502,0),accessory);}
+ if(kind==1 || kind==2 || kind==5 || (fullBody>.5 && (kind==7 || kind==8)))q=materialPaint(c,material);
  else if(kind==3){float m=max(mask(c,vec3(0,1,1)),coverage(c,vec3(0,1,1)));q=change(q,c,vec3(.502),vec3(1));q=clamp(q+m*(animeIris(uv,iris)-vec3(0,1,1)),0.0,1.0);}
  else if(kind==4){q=change(q,c,vec3(0,0,1),brow);q=change(q,c,vec3(1),brow);}
- else if(kind==5){material=max(max(mask(c,vec3(1,1,0)),mask(c,vec3(1,0,1))),max(mask(c,vec3(0,1,1)),mask(c,vec3(1,.502,0))));q=change(q,c,vec3(1,1,0),primary);q=change(q,c,vec3(1,0,1),secondary);q=change(q,c,vec3(0,1,1),third);q=change(q,c,vec3(1,.502,0),accessory);}
  else if(kind==6)q=change(q,c,vec3(.502),vec3(1));
- // Approximate rounded surfaces if a part has no supplied normal map.
- // All dyeable pieces can now respond to direction in both portrait and full-body.
+ // Lighting is local and bounded; flat front-facing pixels keep their base
+ // colour, even at maximum settings. Cartoon shadow uses the same normals.
  if(material>0.0){
-  vec2 localP=(uv-partBox.xy)/max(partBox.zw,vec2(.04));
-  vec2 v=clamp(localP,vec2(-1),vec2(1))*.92;
-  vec3 roundN=normalize(vec3(v,sqrt(max(.12,1.0-dot(v,v)))));
-  vec3 n=roundN;
-  if(hasNormal>.5){
-   vec3 mapN=Texel(normals,uv).rgb*2.0-1.0;
-   if(length(mapN)>.05)n=normalize(mix(roundN,normalize(mapN),.78));
+  float weight=smoothstep(.10,.85,material);
+  if(textureStyle>.5 && textureAmount>0.0 && (kind==1 || kind==2 || kind==5)){
+   q=clamp(q*(1.0+texturePattern(uv)*textureAmount*.22*weight),0.0,1.0);
   }
-  if(kind==1 && uv.y<faceCenter.y+faceHalf.y*.76){
-   vec2 fv=clamp((uv-faceCenter)/faceHalf,vec2(-1),vec2(1))*.94;
-   vec3 face=normalize(vec3(fv,sqrt(max(.12,1.0-dot(fv,fv)))));
-   n=mix(n,face,1.0-smoothstep(faceCenter.y+faceHalf.y*.51,faceCenter.y+faceHalf.y*.76,uv.y));
+  if(strength>0.0 || cel>0.0 || gloss>0.0){
+   vec3 n=surfaceNormal(tex,uv);
+   vec3 light=normalize(lightDir+vec3(0,0,.0001));
+   n=normalize(mix(vec3(0,0,1),n,.38+.62*clamp(volume,0.0,1.0)));
+   float diffuse=dot(n,light);
+   float falloff=light.z-diffuse;
+   float soft=smoothstep(.015,.62,falloff)*strength*.34;
+   float band=smoothstep(.12,.21,falloff)*cel*.30;
+   float shade=max(soft,band);
+   q=mix(q,q*vec3(.69,.62,.76),shade*weight*1.75);
+   float highlight=smoothstep(.07,.42,-falloff)*strength*.13;
+   q=mix(q,vec3(1),highlight*weight);
+   vec3 halfLight=normalize(light+vec3(0,0,1));
+   float spec=pow(max(0.0,dot(n,halfLight)),22.0);
+   q=mix(q,vec3(1),gloss*spec*.22*weight);
   }
-  n=normalize(mix(vec3(0,0,1),n,clamp(volume,0.0,1.0)));
-  vec3 light=normalize(lightDir+vec3(0,0,.0001));
-  float diffuse=max(0.0,dot(n,light));
-  float shade=(1.0-diffuse)*strength*.90*material;
-  q=mix(q,q*vec3(.53,.46,.64),shade);
-  q=mix(q,vec3(1),smoothstep(.35,1.0,diffuse)*strength*.28*material);
-  vec3 halfLight=normalize(light+vec3(0,0,1));
-  float spec=pow(max(0.0,dot(n,halfLight)),8.0);
-  q=mix(q,vec3(1),gloss*(.09+.42*spec)*material);
-  // Stable directional band: unlike a normal-only threshold, this also works
-  // on small flat parts and when the volume slider is at zero.
-  vec2 lightXY=normalize(light.xy+vec2(.0001,0));
-  float positionShadow=smoothstep(.06,.15,-dot(localP,lightXY));
-  float celBand=max(positionShadow,1.0-smoothstep(.57,.62,diffuse));
-  q=mix(q,q*vec3(.56,.51,.69),celBand*cel*.94*material);
-  q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.68*material);
+  q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.56*weight);
  }
  if(kind==1){
   vec2 center=faceCenter+vec2(0,faceHalf.y*(fullBody>.5?.19:.35));
@@ -248,6 +317,7 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
   float peak=max(c.r,max(c.g,c.b));
   float blackWeight=1.0-smoothstep(.06,.24+lineTolerance*.95,peak);
   if(fullBody>.5)m=max(m,blackWeight);
+  m*=1.0-smoothstep(.10,.85,material);
   if(kind!=4) m=max(m,lineMatch(c,vec3(0,0,1)));
   if(kind==4) m*=1.0-mask(c,vec3(0,0,1));
   vec3 target=lineColor;

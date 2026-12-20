@@ -20,7 +20,7 @@ local G=setmetatable({
  getDimensions=function()return windowWidth,windowHeight end,getWidth=function()return windowWidth end,
  printf=function(t,x,y,w)labels[#labels+1]={text=t,x=x+w/2,y=y+8} end,
  draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
-  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,hasNormal=uniforms.hasNormal}
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,textureStyle=uniforms.textureStyle,pairedShoe=uniforms.pairedShoe,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,hasNormal=uniforms.hasNormal}
  end end,
 },{__index=function()return function()end end})
 local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
@@ -94,6 +94,13 @@ clickLabel('Pele');clickLabel('Sortear distribuicao');click(300,814);assert(writ
 clickLabel('Contornos');clickLabel('Cor unica');_,body=has('corpos','corpo_inteiro');assert(body and body.lineMode==1)
 clickLabel('Cor da peca');clickLabel('Sem efeitos');clickLabel('Cor do contorno');love.textinput('18A040');frame()
 _,body=has('corpos','corpo_inteiro');assert(body.lineMode==1 and math.abs(body.lineColor[2]-160/255)<.001)
+clickLabel('Texturas');clickLabel('Jeans');local _,cloth=has('roupas/completas','corpo_inteiro');assert(cloth.textureStyle==2)
+click(1016,215);clickLabel('Grao fino');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
+clickLabel('Cabelo');clickLabel('Ondulado');local _,hair=has('cabelos/frente','corpo_inteiro');assert(hair.textureStyle==2)
+clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
+clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==1)
+click(300,814);assert(written['ultimo.txt']:find('clothTexture=2',1,true) and written['ultimo.txt']:find('skinTexture=1',1,true))
+clickLabel('Remover todas as texturas');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
 clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)
 -- Legacy 09/10 style IDs are remapped and independent styles restored.

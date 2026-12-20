@@ -73,30 +73,44 @@ fn(gl,'glEnable',None,[U])(0x0BE2)
 fn(gl,'glBlendFuncSeparate',None,[U,U,U,U])(0x0302,0x0303,1,0x0303)
 setu('skin',(.95,.76,.65));setu('hair',(.52,.28,.72));setu('primary',(.65,.76,.88));setu('secondary',(.72,.65,.82));setu('third',(.77,.54,.60));setu('accessory',(.68,.39,.53));setu('brow',(.45,.23,.56));setu('iris',(.32,.7,.9));setu('blushColor',(.95,.25,.45));setu('lineColor',(.12,.48,.22))
 setu('eyeStyle',2.0);setu('eyeShine',.85);setu('eyePupil',.48);setu('lineTolerance',.10);setu('volume',.85);setu('lightDir',(-.8,-.4,.6));setu('lineEyes',1.0);setu('lineMouth',1.0);setu('spread',.065)
-layers=[('corpos',1,1,1),('cabelos/atras',2,2,1),('roupas/completas',5,9,1),('calcados',7,14,1),('olhos',3,5,4),('bocas',6,7,1),('narizes',0,8,1),('cabelos/frente',2,3,1),('sobrancelhas',4,6,1)]
-def render(mode,lines,shade):
+layers=[('corpos',1,1,1),('cabelos/atras',2,2,1),('roupas/completas',5,9,1),('calcados',7,14,3),('olhos',3,5,4),('bocas',6,7,1),('narizes',0,8,1),('cabelos/frente',2,3,1),('sobrancelhas',4,6,1)]
+def render(mode,lines,shade, textured=False, direction=(-.8,-.4,.6)):
  fn(gl,'glClearColor',None,[C.c_float]*4)(.88,.88,.91,1);fn(gl,'glClear',None,[U])(0x4000)
  full=mode=='corpo_inteiro';setu('fullBody',float(full));setu('faceCenter',(.455,.25) if full else (.522,.385));setu('faceHalf',(.15,.145) if full else (.24,.245))
  setu('eyeLeftBox',(.415,.257,.0145,.017) if full else (.4445,.4265,.028,.033));setu('eyeRightBox',(.497,.257,.0145,.017) if full else (.603,.426,.028,.033))
- setu('lineMode',float(lines));setu('strength',.85 if shade else 0.0);setu('cel',.9 if shade else 0.0);setu('gloss',.25 if shade else 0.0);setu('blush',.6 if shade else 0.0)
+ setu('lightDir',direction);setu('lineMode',float(lines));setu('strength',.85 if shade else 0.0);setu('cel',.9 if shade else 0.0);setu('gloss',.25 if shade else 0.0);setu('blush',.6 if shade else 0.0)
  for cat,kind,part,num in layers:
+  if full and part==9:num=7
   path=root/'assets'/mode/cat/('%03d.png'%num)
   if not path.exists():continue
   im=Image.open(path).convert('RGBA')
   x0,y0,x1,y1=im.getbbox();setu('partBox',((x0+x1)/4000,(y0+y1)/4000,(x1-x0)/4000,(y1-y0)/4000))
   setu('kind',kind);setu('linePart',part)
+  setu('pairedShoe',float(full and part==14 and num==3))
+  setu('textureStyle',1.0 if textured and kind in (1,2,5) else 0.0);setu('textureAmount',.8);setu('textureScale',2.0)
+  setu('shoeDetail',(.35,.6,.8))
+  if full and part==9:
+   setu('primary',(.32,.40,.64));setu('secondary',(.32,.40,.64));setu('third',(.42,.53,.75))
+  else:
+   setu('primary',(.65,.76,.88));setu('secondary',(.72,.65,.82));setu('third',(.77,.54,.60))
   norm=root/'generated'/mode/cat/path.name
   setu('hasNormal',float(norm.exists()));upload(0,im);upload(1,Image.open(norm) if norm.exists() else Image.new('RGBA',(1,1),(128,128,255,255)))
   fn(gl,'glDrawArrays',None,[U,I,I])(4,0,3)
  out=(C.c_ubyte*(512*512*4))()
  fn(gl,'glReadPixels',None,[I,I,I,I,U,U,P])(0,0,512,512,0x1908,0x1401,out)
  return Image.frombytes('RGBA',(512,512),bytes(out)).transpose(Image.Transpose.FLIP_TOP_BOTTOM).convert('RGB')
-board=Image.new('RGB',(1536,1080),'#262632');d=ImageDraw.Draw(board)
+board=Image.new('RGB',(2048,1080),'#262632');d=ImageDraw.Draw(board)
 for i,mode in enumerate(['Retrato','corpo_inteiro']):
- images=[render(mode,False,False),render(mode,True,False),render(mode,True,True)]
+ images=[render(mode,False,False),render(mode,True,False),render(mode,True,True),render(mode,True,True,True,(.8,-.4,.6))]
  vals=[np.asarray(im).astype(int) for im in images]
  dl=np.max(np.abs(vals[1]-vals[0]),axis=2);ds=np.max(np.abs(vals[2]-vals[1]),axis=2)
  print(mode,'outline changed',np.sum(dl>12),'shadow changed',np.sum(ds>12));assert np.sum(dl>12)>250 and np.sum(ds>12)>250
+ if mode=='corpo_inteiro':
+  shoe=np.asarray(Image.open(root/'assets'/mode/'calcados/003.png').convert('RGBA').resize((512,512),Image.Resampling.NEAREST))
+  masks=[np.all(shoe[:,:,:3]==rgb,axis=2)&(shoe[:,:,3]==255) for rgb in [(255,43,254),(255,0,255)]]
+  colours=[np.median(vals[0][m],axis=0) for m in masks]
+  assert np.max(np.abs(colours[0]-colours[1]))<=2,colours
+  print('PASS: actual sneaker panels match',colours)
  for j,im in enumerate(images):
-  board.paste(im,(j*512,i*540+27));d.text((j*512+12,i*540+7),mode+' - '+['Sem efeitos','Contorno verde','Contorno e sombra'][j],fill='white')
+  board.paste(im,(j*512,i*540+27));d.text((j*512+12,i*540+7),mode+' - '+['Sem efeitos','Contorno verde','Sombra local','Texturas e luz oposta'][j],fill='white')
 board.save(args.output)

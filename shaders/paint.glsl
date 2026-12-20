@@ -241,6 +241,30 @@ float texturePattern(vec2 uv){
  if(textureStyle<2.5)return .48*group*interruption-.30*stroke;
  return .65*(smoothstep(.55,.83,group)-.25)*interruption-.20*stroke;
 }
+extern Image manualShadowMask;
+extern Image manualLightMask;
+extern vec3 manualShadowColor;
+extern vec3 manualLightColor;
+extern vec4 manualShadowSettings;
+extern vec4 manualLightSettings;
+vec3 manualBlend(vec3 q, vec3 c, float mode){
+ if(mode<1.5)return c;
+ if(mode<2.5)return q*c;
+ if(mode<3.5)return mix(2.0*q*c,1.0-2.0*(1.0-q)*(1.0-c),step(vec3(.5),q));
+ if(mode<4.5)return mix(q-(1.0-2.0*c)*q*(1.0-q),q+(2.0*c-1.0)*(sqrt(q)-q),step(vec3(.5),c));
+ if(mode<5.5)return 1.0-(1.0-q)*(1.0-c);
+ return min(q+c,vec3(1.0));
+}
+vec3 manualPaint(vec3 q,Image maskTex,vec3 c,vec4 settings,vec2 uv,float weight){
+ if(settings.x<.5)return q;
+ float a=Texel(maskTex,uv).r;
+ if(settings.w>.001){
+  float r=settings.w*.018;
+  vec2 x=vec2(r,0),y=vec2(0,r);
+  a=(4.0*a+2.0*(Texel(maskTex,uv+x).r+Texel(maskTex,uv-x).r+Texel(maskTex,uv+y).r+Texel(maskTex,uv-y).r)+Texel(maskTex,uv+x+y).r+Texel(maskTex,uv+x-y).r+Texel(maskTex,uv-x+y).r+Texel(maskTex,uv-x-y).r)/16.0;
+ }
+ return mix(q,manualBlend(q,c,settings.y),clamp(a*settings.z*weight,0.0,1.0));
+}
 vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
  if(previewMode>1.5){
   vec2 point=(uv-.5)*2.0;
@@ -295,6 +319,8 @@ vec4 effect(vec4 color,Image tex,vec2 uv,vec2 screen){
    q=mix(q,vec3(1),rim*gloss*.22*weight*partRim*(1.0-shadow*partShadow));
   }
   q=mix(q,q*(warmth>0.0?vec3(1.0,.80,.60):vec3(.68,.85,1.0)),abs(warmth)*.56*weight);
+  q=manualPaint(q,manualShadowMask,manualShadowColor,manualShadowSettings,uv,weight);
+  q=manualPaint(q,manualLightMask,manualLightColor,manualLightSettings,uv,weight);
  }
  if(kind==1){
   vec2 center=faceCenter+vec2(0,faceHalf.y*(fullBody>.5?.19:.35));

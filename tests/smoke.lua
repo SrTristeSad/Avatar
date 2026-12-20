@@ -20,7 +20,7 @@ local G=setmetatable({
  getDimensions=function()return windowWidth,windowHeight end,getWidth=function()return windowWidth end,
  printf=function(t,x,y,w)labels[#labels+1]={text=t,x=x+w/2,y=y+8} end,
  draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
-  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,textureStyle=uniforms.textureStyle,pairedShoe=uniforms.pairedShoe,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,castStrength=uniforms.castStrength,castHair=uniforms.castHair,castGarment=uniforms.castGarment,textureScale=uniforms.textureScale,partShadow=uniforms.partShadow,partRim=uniforms.partRim}
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody,eyeStyle=uniforms.eyeStyle,hetero=uniforms.hetero,irisRight=uniforms.irisRight,eyeStyleRight=uniforms.eyeStyleRight,strength=uniforms.strength,volume=uniforms.volume,gloss=uniforms.gloss,cel=uniforms.cel,blush=uniforms.blush,textureStyle=uniforms.textureStyle,pairedShoe=uniforms.pairedShoe,lineMode=uniforms.lineMode,lineColor=uniforms.lineColor,castStrength=uniforms.castStrength,castHair=uniforms.castHair,castGarment=uniforms.castGarment,textureScale=uniforms.textureScale,partShadow=uniforms.partShadow,partRim=uniforms.partRim,manualShadow=uniforms.manualShadowSettings,manualLight=uniforms.manualLightSettings}
  end end,
 },{__index=function()return function()end end})
 local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
@@ -128,6 +128,24 @@ click(1040,65+8*43);click(1145,30)
 mx,my=1000,450;love.wheelmoved(0,-20);frame();clickLabel('Remover todas as texturas');_,body=has('corpos','corpo_inteiro');assert(body.textureStyle==0)
 clickLabel('Opcoes');clickLabel('Ver PNG original');clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==.75)
 clickLabel('Restaurar somente os efeitos');_,body=has('corpos','corpo_inteiro');assert(body and body.strength==0 and body.gloss==0 and body.cel==0)
+-- Manual masks are editable, coexist with automatic effects and survive save/load.
+clickLabel('Pintar')
+clickLabel('Corpo')
+love.mousepressed(400,300,1);love.mousemoved(435,310,35,10);love.mousereleased(435,310,1);frame()
+_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==1 and body.manualShadow[2]==2)
+local _,other=has('cabelos/frente','corpo_inteiro');assert(other.manualShadow[1]==0)
+clickLabel('Luz manual');click(420,320)
+_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==1 and body.manualLight[1]==1 and body.manualLight[2]==5)
+clickLabel('Desfazer');_,body=has('corpos','corpo_inteiro');assert(body.manualLight[1]==0 and body.manualShadow[1]==1)
+clickLabel('Refazer');_,body=has('corpos','corpo_inteiro');assert(body.manualLight[1]==1)
+clickLabel('Sem efeitos');_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==0 and body.manualLight[1]==0)
+clickLabel('Com efeitos');_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==1)
+click(300,814);assert(project():find('paint1p1c1s1=',1,true) and project():find('paint1p1c2s1=',1,true))
+click(280,30);_,body=has('corpos','Retrato');assert(body.manualShadow[1]==0)
+click(400,30);_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==1)
+click(450,814);_,body=has('corpos','corpo_inteiro');assert(body.manualShadow[1]==1 and body.manualLight[1]==1)
+clickLabel('Limpar');clickLabel('Limpar');_,body=has('corpos','corpo_inteiro');assert(body.manualLight[1]==0 and body.manualShadow[1]==1)
+print('PASS: manual painting, independent shadow/light, undo/redo, mode isolation and export/restore')
 -- Legacy 09/10 style IDs are remapped and independent styles restored.
 external[written['last-export.txt']]=nil;written['ultimo.txt']='part1=1\npart5=4\neyeStyle=22\neyeStyleRight=25\nhetero=1'
 click(450,814);_,eye=has('olhos','Retrato');assert(eye and eye.eyeStyle==30 and eye.eyeStyleRight==33 and eye.hetero==1)

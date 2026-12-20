@@ -193,3 +193,26 @@ print('PASS: flat illustration interior; directional cast shadow between separat
 setu('castHair',0.0);setu('castStrength',0.0);setu('partShadow',1.0);setu('strength',1.0);setu('cel',1.0);setu('gloss',1.0)
 face=sample((.998,.25));setu('strength',0.0);setu('cel',0.0);setu('gloss',0.0);assert face==sample((.998,.25)), 'Face contour must not create a band'
 print('PASS: no artificial jaw contour shadow')
+
+# Manual stroke mask: selected material only, six blend modes, feather and opacity.
+setu('manualShadowMask',1);setu('manualLightMask',1);setu('manualShadowColor',(.3,.6,.8))
+setu('kind',1);setu('manualLightSettings',(0.,5.,1.,0.))
+setu('manualShadowSettings',(0.,2.,1.,0.));base=sample((.25,.5))
+outs=[]
+for blend in range(1,7):
+ setu('manualShadowSettings',(1.,float(blend),1.,0.))
+ outs.append(sample((.25,.5)))
+ assert sample((.75,.5))==base,(blend,base,sample((.75,.5)))
+assert len(set(outs))==6,(outs,base)
+assert all(abs(a-b*c)<3 for a,b,c in zip(outs[1][:3],base[:3],(.3,.6,.8)))
+setu('manualShadowSettings',(1.,2.,.5,0.));half=sample((.25,.5))
+assert all(abs(a-(b+c)/2)<3 for a,b,c in zip(half[:3],outs[1][:3],base[:3]))
+setu('manualShadowSettings',(1.,2.,1.,1.));edge=sample((.505,.5))
+assert sum(outs[1][:3])<sum(edge[:3])<sum(base[:3]),(outs[1],edge,base)
+setu('manualShadowSettings',(1.,2.,1.,0.));setu('manualLightColor',(1.,.8,.5));setu('manualLightSettings',(1.,5.,.7,0.))
+assert sum(sample((.25,.5))[:3])>sum(outs[1][:3])
+# Reset active texture to original artwork before testing protected colors.
+fn(gl,'glActiveTexture',None,[U])(0x84C0)
+setu('testUV',(.25,.5))
+check(5,(240,0,0),(240/255,0,0));check(5,(149,149,149),(149/255,149/255,149/255))
+print('PASS: six manual blend modes, selected region, independent light, opacity, dissolve and protected artwork colors')

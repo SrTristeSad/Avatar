@@ -1,4 +1,4 @@
-# Avatar Studio — 1.4
+# Avatar Studio — 1.5
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 
@@ -40,3 +40,13 @@ Teste visual opcional com o pacote privado: `python tests/artwork_visual_check.p
 **Texturas (Efeitos > Texturas):** 14 categorias agrupadas em Roupas, Cabelos, Rosto e Outros. Cabelo frontal, traseiro e completo têm acabamento/contorno independentes. Olhos, sobrancelhas, nariz e boca têm controles de contorno por camada e atalhos para os ajustes existentes, sem aplicar texturas sobre expressões. Meias e acessórios ficam disponíveis quando houver artes instaladas. Roupas e calçados têm trama, jeans, malha, cetim, linho e listras. Cabelo tem fios desenhados, mechas curvas e brilho anime, restringidos à região do cabelo. Pele tem grão fino, poros suaves e papel. Intensidade, escala, multiplicadores de sombra e luz são conservados separadamente por número de peça e por catálogo, inclusive os três tipos de cabelo, corpo, roupas e calçados. Nenhuma textura altera o PNG original. Selecione uma roupa na aba Peças antes de editar seu acabamento. O motor conserva a correção do laço e do tênis 003, com os dois magentas seguindo a cor Detalhe / tênis 3. Os antigos mapas de normais permanecem no pacote artístico por compatibilidade, porém não são utilizados pela iluminação 2D.
 
 Teste de exportação externa: crie uma pasta vazia e execute texlua tests/export_check.lua "/caminho/pasta de teste"; verifica escrita binária PNG/TXT, caminhos com espaços, nomes repetidos e falhas de destino. O diálogo Windows e a execução completa do LÖVE precisam ser conferidos no Windows.
+
+## Pintura manual (Efeitos > Pintar)
+
+1. Escolha uma peça ativa (corpo, cabelo frontal/traseiro/completo, roupa, calçado, meia ou acessório).
+2. Selecione **Sombra manual** ou **Luz manual**, escolha **Pincel** e arraste sobre a prévia. O botão direito desloca o avatar; a roda altera o zoom.
+3. Ajuste tamanho, borda suave e fluxo do pincel antes de pintar. Use **Opacidade** e **Dissolver borda** para modificar toda a pintura do canal, inclusive traços anteriores.
+4. Selecione Normal, Multiplicar, Sobrepor, Luz suave, Tela ou Adicionar. Cada canal tem uma cor modificável por HEX ou paleta. Multiplicar é o padrão da sombra; Tela, o padrão da luz.
+5. Use Borracha, Desfazer/Refazer (Ctrl+Z/Ctrl+Y) ou Limpar (duas confirmações). Role o painel para acessar todos os ajustes.
+
+As pinturas são máscaras 2D por peça, canal e catálogo, recortadas às áreas de material editável da arte; contornos, transparência e detalhes protegidos permanecem intactos. As máscaras não alteram os PNGs. O TXT de exportação guarda os traços e a mesclagem; Restaurar os recupera. A máscara interna tem 1024 × 1024 e é interpolada na exportação de 2000 × 2000. A pintura manual é independente da luz automática; para usar só a pintura, escolha Luz > Plano. Sem efeitos oculta as pinturas sem apagá-las. Limite por catálogo: 600 traços e 12000 pontos.

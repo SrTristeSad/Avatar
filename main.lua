@@ -1,5 +1,10 @@
 local G=love.graphics
 local Export=require("export")
+local Paint=require("paint")
+local paintPart,paintChannel,paintErase=1,1,false
+local paintSize,paintSoft,paintFlow=100,.8,.65
+local painting,paintHex,view=nil,nil,{}
+local paintEligible={[1]=true,[2]=true,[3]=true,[4]=true,[9]=true,[10]=true,[11]=true,[12]=true,[13]=true,[14]=true}
 local exportFolder,projectFolder,lastProject,folderBuffer,folderNotice
 local folderDialog=false
 local categories={{'Corpo','corpos',1},{'Cabelo atras','cabelos/atras',2},{'Cabelo frente','cabelos/frente',2},{'Cabelo completo','cabelos/completos',2},{'Olhos','olhos',3},{'Sobrancelhas','sobrancelhas',4},{'Boca','bocas',6},{'Nariz','narizes',0},{'Roupa completa','roupas/completas',5},{'Parte superior','roupas/superiores',5},{'Parte inferior','roupas/inferiores',5},{'Acessorio','acessorios',8},{'Meias','meias',7},{'Calcados','calcados',7}}
@@ -58,7 +63,7 @@ local function copy(t) local r={} for k,v in pairs(t) do r[k]=v end return r end
 local function full() return mode=='corpo_inteiro' end
 local tab=1; local colorIndex=1; local hsv={0,0,1}; local function toHSV(c) local r,g,b=unpack(c); local v=math.max(r,g,b); local d=v-math.min(r,g,b); local h=0; if d>0 then if v==r then h=((g-b)/d)%6 elseif v==g then h=(b-r)/d+2 else h=(r-g)/d+4 end end; return {h/6,v==0 and 0 or d/v,v} end; local function fromHSV(h,s,v) local function f(n) local k=(n+h*6)%6; return v-v*s*math.max(0,math.min(k,4-k,1)) end; return string.format("%02X%02X%02X",math.floor(f(5)*255+.5),math.floor(f(3)*255+.5),math.floor(f(1)*255+.5)) end; local status=''; local hexEdit=nil; local hexBuffer=''; local font; local scroll=0; local maxScroll=0; local panelTop,panelBottom=0,0; local panX,panY=0,0; local panning=false
 local function rgb(s) s=(s..'000000'):sub(1,6); return {tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255} end
-local function reset() clearFinishes();state.cast=0;for i,n in ipairs(names) do colors[n]=defaults[i] end; for i=1,#categories do selected[i]=0 end; for _,i in ipairs({1,4,5,6,7,8,9,14}) do selected[i]=#assets[i]>0 and 1 or 0 end; zoom=1;panX=0;panY=0;rawPreview=false;state.backgroundOn=0;state.gloss=0;state.cel=0;state.warmth=0;state.freckleOpacity=.55;state.freckleSize=1;state.elevation=38;state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;state.clothAmount=.45;state.skinAmount=.35;state.hairAmount=.45;state.textureScale=1.5;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0;state.eyeStyle=2;state.eyeStyleRight=2;state.effectsEnabled=1;state.eyeShine=.85;state.eyePupil=.48;state.hetero=0;state.power=0;state.volume=.65;state.angle=315;state.spread=.065;state.seed=42;state.blush=0;state.freckles=0;state.browY=0;state.link=1;state.browFront=1;dirty=true end
+local function reset(preservePaint) if preservePaint~=true then Paint.clearMode(mode) end;clearFinishes();state.cast=0;for i,n in ipairs(names) do colors[n]=defaults[i] end; for i=1,#categories do selected[i]=0 end; for _,i in ipairs({1,4,5,6,7,8,9,14}) do selected[i]=#assets[i]>0 and 1 or 0 end; zoom=1;panX=0;panY=0;rawPreview=false;state.backgroundOn=0;state.gloss=0;state.cel=0;state.warmth=0;state.freckleOpacity=.55;state.freckleSize=1;state.elevation=38;state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;state.clothAmount=.45;state.skinAmount=.35;state.hairAmount=.45;state.textureScale=1.5;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0;state.eyeStyle=2;state.eyeStyleRight=2;state.effectsEnabled=1;state.eyeShine=.85;state.eyePupil=.48;state.hetero=0;state.power=0;state.volume=.65;state.angle=315;state.spread=.065;state.seed=42;state.blush=0;state.freckles=0;state.browY=0;state.link=1;state.browFront=1;dirty=true end
 local function choose(i,d) local n=#assets[i]; if n==0 then return end; if i==1 then selected[i]=(selected[i]-1+d)%n+1 else selected[i]=(selected[i]+d)%(n+1) end; if selected[i]>0 then if i==4 then selected[2]=0;selected[3]=0 elseif i==2 or i==3 then selected[4]=0 elseif i==9 then selected[10]=0;selected[11]=0 elseif i==10 or i==11 then selected[9]=0 end end; dirty=true end
 local portraitEyes={{{0,0,1,1},{0,0,1,1}},{{0,0,1,1},{1148,786,1262,919}},{{828,786,938,917},{0,0,1,1}},{{833,788,945,918},{1149,785,1263,918}},{{828,786,938,917},{1152,783,1262,915}}}
 local wholeEyes={{{0,0,1,1},{0,0,1,1}},{{0,0,1,1},{972,478,1030,547}},{{799,479,857,548},{0,0,1,1}},{{801,481,859,549},{965,480,1024,548}},{{800,481,857,549},{968,479,1025,548}}}
@@ -105,6 +110,14 @@ local function drawPart(i)
  shader:send('textureScale',material and finishValue(material,'Scale') or 1.5)
  shader:send('partShadow',material and finishValue(material,'Shadow') or 1)
  shader:send('partRim',material and finishValue(material,'Rim') or 1)
+ for channel=1,2 do
+  local e=state.effectsEnabled==1 and Paint.get(mode,i,selected[i],channel,false)
+  local mask=e and Paint.mask(e)
+  local prefix=channel==1 and 'manualShadow' or 'manualLight'
+  shader:send(prefix..'Mask',mask or flat)
+  shader:send(prefix..'Color',rgb(e and e.color or 'FFFFFF'))
+  shader:send(prefix..'Settings',{mask and 1 or 0,e and e.blend or 1,e and e.opacity or 0,e and e.blur or 0})
+ end
  -- Front hair and clothing alpha masks cast a translated 2D shadow only
  -- onto lower, eligible receiving layers. Rendering order stays body first.
  local hair=(kind==1 or kind==5) and (getPartImage(4) or getPartImage(3)) or nil
@@ -154,7 +167,7 @@ local function switchMode(target)
  modeStates[mode]={selected=copy(selected),colors=copy(colors),state=copy(state),zoom=zoom,panX=panX,panY=panY,rawPreview=rawPreview}
  for i=1,#categories do selected[i]=0 end
  releaseImages()
- mode=target; scan(); reset()
+ mode=target; scan(); reset(true)
  local snapshot=modeStates[mode]
  if snapshot then
   selected,colors,state=copy(snapshot.selected),copy(snapshot.colors),copy(snapshot.state)
@@ -183,7 +196,8 @@ end
 local function save()
  if #assets[1]==0 then status='Instale primeiro o pacote de artes.';return end
  if not exportFolder then openFolderDialog();return end
- local lines={'mode='..mode,'format=14'}
+ local lines={'mode='..mode,'format=15'}
+ for _,line in ipairs(Paint.serialize(mode)) do lines[#lines+1]=line end
  for i,v in ipairs(selected) do lines[#lines+1]='part'..i..'='..v end
  for k,v in pairs(colors) do lines[#lines+1]=k..'='..v end
  for k,v in pairs(state) do lines[#lines+1]=k..'='..v end
@@ -214,7 +228,7 @@ local function loadLast() local s=lastProject and Export.read(lastProject) or lo
  local v=s:match('\n'..k..'=([^\n]+)');state[k]=tonumber(v) or fallback
  end; for _,k in ipairs({'clothTexture','skinTexture','hairTexture'}) do state[k]=math.max(0,math.min(3,math.floor(state[k]+.5))) end
  for _,k in ipairs({'clothAmount','skinAmount','hairAmount'}) do state[k]=math.max(0,math.min(1,state[k])) end
- state.cast=math.max(0,math.min(1,state.cast));state.textureScale=math.max(.7,math.min(3,state.textureScale));state.elevation=math.max(15,math.min(85,state.elevation));dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
+ Paint.deserialize(mode,s,function(p,id)return paintEligible[p] and assets[p] and id>=1 and id<=#assets[p] end);state.cast=math.max(0,math.min(1,state.cast));state.textureScale=math.max(.7,math.min(3,state.textureScale));state.elevation=math.max(15,math.min(85,state.elevation));dirty=true;status=#assets[1]==0 and 'Pacote de artes deste modo nao instalado.' or 'Projeto restaurado.' end
 local function randomize() for i=1,#categories do selected[i]=#assets[i]>0 and love.math.random(#assets[i]) or 0 end; if love.math.random(2)==1 then selected[4]=0 else selected[2]=0;selected[3]=0 end; if love.math.random(2)==1 then selected[9]=0 else selected[10]=0;selected[11]=0 end; for _,n in ipairs(names) do if n~='skin' and n~='blushColor' and n~='lineColor' and n~='background' and n~='shadowColor' then colors[n]=string.format('%02X%02X%02X',love.math.random(45,240),love.math.random(45,240),love.math.random(45,240)) end end; dirty=true end
 function love.load()
  projectFolder=love.filesystem.getSource and love.filesystem.getSource() or nil
@@ -225,7 +239,7 @@ function love.load()
  lastProject=Export.valid(previous) and previous or nil
  G.setDefaultFilter('linear','linear'); font=G.newFont(15); G.setFont(font)
  scan()
- local d=love.image.newImageData(1,1); d:setPixel(0,0,.5,.5,1,1); flat=G.newImage(d)
+ local d=love.image.newImageData(1,1); d:setPixel(0,0,.5,.5,1,1); flat=G.newImage(d);Paint.init(flat)
  shader=G.newShader('shaders/paint.glsl'); previewShader=G.newShader('shaders/paint.glsl'); canvas=G.newCanvas(2000,2000); reset()
  if #assets[1]==0 then status='Instale o pacote privado de artes na pasta do projeto.' end
 end
@@ -386,7 +400,7 @@ local function drawEyes(x,y)
  return y+42
 end
 local function resetEffects()
- clearFinishes();state.cast=0;colors.shadowColor=defaults[#defaults]
+ Paint.clearMode(mode);clearFinishes();state.cast=0;colors.shadowColor=defaults[#defaults]
  state.power=0;state.volume=.65;state.angle=315;state.gloss=0;state.cel=0;state.warmth=0
  state.blush=0;state.spread=.065;state.freckles=0;state.freckleOpacity=.55;state.freckleSize=1
  state.elevation=38;state.clothTexture=0;state.skinTexture=0;state.hairTexture=0;state.clothAmount=.45;state.skinAmount=.35;state.hairAmount=.45;state.textureScale=1.5;state.lineMode=0;state.lineTolerance=.10;state.lineEyes=0;state.lineMouth=0
@@ -400,18 +414,75 @@ local function lightPreset(which)
  else state.power=1;state.gloss=.58;state.cel=.45;state.cast=.85;state.angle=220 end
  enableEffects()
 end
+local function currentPaint(create)
+ if paintEligible[paintPart] and (selected[paintPart] or 0)>0 then
+  return Paint.get(mode,paintPart,selected[paintPart],paintChannel,create)
+ end
+end
+local function paintPosition(x,y)
+ if not view.scale or x<view.x or y<view.y or x>view.x+view.side or y>view.y+view.side then return end
+ local a,b=(x-view.ox)/view.scale,(y-view.oy)/view.scale
+ if a>=0 and a<=2000 and b>=0 and b<=2000 then return a,b end
+end
+local function paintSlider(x,y,label,value,min,max,set)
+ G.setColor(.84,.84,.92);G.print(label..'  '..math.floor(value+.5),x,y)
+ G.setColor(.24,.26,.34);G.rectangle('fill',x,y+25,310,7,4,4)
+ local t=(value-min)/(max-min);G.setColor(.48,.37,.82);G.rectangle('fill',x,y+25,310*t,7,4,4)
+ G.setColor(.80,.72,1);G.circle('fill',x+310*t,y+28.5,7)
+ buttons[#buttons+1]={x,y+17,310,25,function(mx)set(min+(max-min)*math.max(0,math.min(1,(mx-x)/310)));dirty=true end,true}
+ return y+48
+end
+local function drawPaint(x,y)
+ y=eyeSection(x,y,'Pintura manual 2D')
+ local parts={}
+ for i=1,#categories do if paintEligible[i] and selected[i]>0 then parts[#parts+1]=i end end
+ if #parts==0 then G.printf('Escolha uma peca para pintar.',x,y,314,'left');return y+35 end
+ if not currentPaint(false) and not (paintEligible[paintPart] and selected[paintPart]>0) then paintPart=parts[1] end
+ for j,i in ipairs(parts) do
+  local part=i
+  button(x+((j-1)%2)*161,y+math.floor((j-1)/2)*35,153,30,categories[i][1],function()paintPart=part;hexEdit=nil end,paintPart==i)
+ end
+ y=y+math.ceil(#parts/2)*35+5
+ local e=currentPaint(true)
+ button(x,y,153,32,'Sombra manual',function()paintChannel=1;hexEdit=nil end,paintChannel==1)
+ button(x+161,y,153,32,'Luz manual',function()paintChannel=2;hexEdit=nil end,paintChannel==2);y=y+37
+ button(x,y,153,32,'Pincel',function()paintErase=false end,not paintErase)
+ button(x+161,y,153,32,'Borracha',function()paintErase=true end,paintErase);y=y+38
+ button(x,y,100,30,'Desfazer',function()if Paint.undo(e) then dirty=true end end)
+ button(x+107,y,100,30,'Refazer',function()if Paint.redo(e) then dirty=true end end)
+ button(x+214,y,100,30,'Limpar',function()if e.clearAsked then Paint.clear(e);e.clearAsked=nil;dirty=true;status='Pintura removida.' else e.clearAsked=true;status='Clique novamente em Limpar para confirmar.' end end);y=y+37
+ G.setColor(.75,.76,.86);G.printf('Pinte sobre o avatar. Botao direito move a imagem.',x,y,314,'left');y=y+42
+ y=paintSlider(x,y,'Tamanho (px)',paintSize,4,500,function(v)paintSize=v end)
+ y=paintSlider(x,y,'Borda suave (%)',paintSoft*100,0,100,function(v)paintSoft=v/100 end)
+ y=paintSlider(x,y,'Fluxo (%)',paintFlow*100,2,100,function(v)paintFlow=v/100 end)
+ y=paintSlider(x,y,'Opacidade (%)',e.opacity*100,0,100,function(v)e.opacity=v/100;enableEffects() end)
+ y=paintSlider(x,y,'Dissolver borda (%)',e.blur*100,0,100,function(v)e.blur=v/100;enableEffects() end)
+ y=eyeSection(x,y,'Mesclagem da cor')
+ for j,label in ipairs({'Normal','Multiplicar','Sobrepor','Luz suave','Tela','Adicionar'}) do
+  local blend=j;button(x+((j-1)%2)*161,y+math.floor((j-1)/2)*35,153,30,label,function()e.blend=blend;enableEffects()end,e.blend==j)
+ end
+ y=y+110
+ button(x,y,314,32,hexEdit=='manualPaint' and ('HEX: '..hexBuffer..'_') or ('Cor  #'..e.color..' (editar HEX)'),function()paintHex=e;hexEdit='manualPaint';hexBuffer='';love.keyboard.setTextInput(true)end)
+ G.setColor(rgb(e.color));G.rectangle('fill',x+6,y+5,22,22,3,3);y=y+38
+ for j,c in ipairs({'B997C6','B88D91','8F9DC0','BA936F','FFF1CC','FFFFFF'}) do
+  local col=c;local xx=x+(j-1)*52;button(xx,y,48,30,'',function()e.color=col;enableEffects()end,e.color==c)
+  G.setColor(rgb(c));G.rectangle('fill',xx+4,y+4,40,22,3,3)
+ end
+ return y+40
+end
 local function drawEffects(x,y)
  y=eyeSection(x,y,'Acabamento')
  button(x,y,153,34,'Com efeitos',function()enableEffects()end,state.effectsEnabled==1 and not rawPreview)
  button(x+161,y,153,34,'Sem efeitos',function()state.effectsEnabled=0;rawPreview=false;dirty=true end,state.effectsEnabled==0 and not rawPreview)
  y=y+43
- for j,g in ipairs({{'light','Luz'},{'skin','Pele'},{'lines','Contornos'},{'textures','Texturas'},{'advanced','Opcoes'}}) do
-  local key=g[1];local widths={52,52,82,72,50};local off=0
+ for j,g in ipairs({{'light','Luz'},{'skin','Pele'},{'lines','Contornos'},{'textures','Texturas'},{'paint','Pintar'},{'advanced','Opcoes'}}) do
+  local key=g[1];local widths={40,40,70,65,50,50};local off=0
   for k=1,j-1 do off=off+widths[k]+3 end
-  button(x+off,y,widths[j],30,g[2],function()effectGroup=key;scroll=0 end,effectGroup==key)
+  button(x+off,y,widths[j],30,g[2],function()effectGroup=key;scroll=0;hexEdit=nil end,effectGroup==key)
  end
  y=y+40
- if effectGroup=='light' then
+ if effectGroup=='paint' then return drawPaint(x,y)
+ elseif effectGroup=='light' then
   y=eyeSection(x,y,'Sombras ilustradas 2D')
   local presets={{'flat','Plano'},{'soft','Suave'},{'cartoon','Cartoon'},{'drama','Dramatico'}}
   for j,v in ipairs(presets) do local key=v[1];button(x+((j-1)%2)*161,y+math.floor((j-1)/2)*37,153,32,v[2],function()lightPreset(key)end) end
@@ -536,7 +607,9 @@ local function drawFolderDialog(w,h)
  button(x+28+bw,y+204,bw,34,'Cancelar',closeFolderDialog)
  G.setColor(.9,.76,.72);G.printf(folderNotice or '',x+20,y+251,width-40,'left')
 end
-function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('EDITOR 2D / 1.4',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
+function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(.065,.075,.10); local panel=350; local side=math.min(w-panel-42,h-160); local px=(w-panel-side)/2; local py=100; view={x=px,y=py,side=side,ox=px+side*(1-zoom)/2+panX,oy=py+side*(1-zoom)/2+panY,scale=side*zoom/2000}; G.setColor(.105,.12,.16);G.rectangle('fill',w-panel,0,panel,h);G.setColor(.25,.28,.36);G.rectangle('line',px-1,py-1,side+2,side+2); G.setColor(.13,.14,.19); G.rectangle('fill',px,py,side,side); local tile=20; for y=0,math.ceil(side/tile)-1 do for x=0,math.ceil(side/tile)-1 do if (x+y)%2==0 then G.setColor(.19,.20,.25); G.rectangle('fill',px+x*tile,py+y*tile,math.min(tile,side-x*tile),math.min(tile,side-y*tile)) end end end; G.setColor(1,1,1); G.setBlendMode('alpha','premultiplied'); G.setScissor(px,py,side,side); G.draw(canvas,px+side*(1-zoom)/2+panX,py+side*(1-zoom)/2+panY,0,side*zoom/2000); G.setScissor(); G.setBlendMode('alpha','alphamultiply'); if tab==4 and effectGroup=='paint' and not folderDialog and love.mouse.getPosition then
+ local mx,my=love.mouse.getPosition();if paintPosition(mx,my) then G.setScissor(px,py,side,side);G.setColor(.08,.08,.1,.85);G.circle('line',mx,my,paintSize*view.scale/2+1);G.setColor(1,1,1,.9);G.circle('line',mx,my,paintSize*view.scale/2);G.setScissor() end
+ end;G.setColor(.78,.70,1);G.print('AVATAR STUDIO',20,17);G.setColor(.55,.60,.70);G.print('EDITOR 2D / 1.5',20,38); button(250,15,110,34,'Retrato',function()switchMode('Retrato')end,not full()); button(364,15,130,34,'Corpo inteiro',function()switchMode('corpo_inteiro')end,full()); local x=w-panel+12; button(x,15,76,34,'Pecas',function()tab=1;scroll=0;hexEdit=nil end,tab==1);button(x+81,15,76,34,'Cores',function()tab=2;scroll=0;hexEdit=nil end,tab==2);button(x+162,15,76,34,'Olhos',function()tab=3;scroll=0;hexEdit=nil end,tab==3);button(x+243,15,76,34,'Efeitos',function()tab=4;scroll=0;hexEdit=nil end,tab==4); panelHeaderCount=#buttons; local y=65-scroll; panelTop=55;panelBottom=h-85; G.setScissor(x,panelTop,330,panelBottom-panelTop);
  if tab==1 then for i,c in ipairs(categories) do if full() or i<13 or #assets[i]>0 then G.setColor(.9,.9,.95); G.print(c[1],x,y); button(x+160,y-4,35,30,'<',function()choose(i,-1)end); button(x+199,y-4,76,30,selected[i]..' / '..#assets[i],function()choose(i,1)end);button(x+279,y-4,35,30,'>',function()choose(i,1)end); y=y+43 end end; button(x,y,314,32,state.browFront==1 and 'Sobrancelha sobre cabelo' or 'Sobrancelha sob cabelo',function()state.browFront=1-state.browFront;dirty=true end); y=y+44; button(x,y,314,32,state.backgroundOn==1 and 'Fundo: cor solida' or 'Fundo: transparente',function()state.backgroundOn=1-state.backgroundOn;dirty=true end);y=y+44
  elseif tab==2 then
  local count=full() and #names or 12; for i=1,count do local n=names[i]; local xx=x+((i-1)%2)*157; local yy=y+math.floor((i-1)/2)*36; button(xx,yy,150,32,labels[i],function()colorIndex=i;hexEdit=nil;if n=='background' then state.backgroundOn=1;dirty=true end end,colorIndex==i); G.setColor(rgb(colors[n]));G.rectangle('fill',xx+5,yy+8,15,15,3) end
@@ -555,15 +628,26 @@ function love.draw() render(); buttons={}; local w,h=G.getDimensions(); G.clear(
  if folderDialog then drawFolderDialog(w,h) end
 end
 local drag
-function love.mousepressed(x,y,b) if folderDialog then if b==1 then for _,a in ipairs(buttons) do if x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y);return end end end;return end; if b==2 and x<G.getWidth()-350 then panning=true;return end; if b~=1 then return end; for i=#buttons,1,-1 do local a=buttons[i]; if (a[1]<G.getWidth()-350 or i<=panelHeaderCount or y>=panelTop and y<=panelBottom) and x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y); if a[6] then drag=a[5] end;return end end end
-function love.mousemoved(x,y,dx,dy) if panning then panX=panX+dx;panY=panY+dy elseif drag then drag(x,y) end end
-function love.mousereleased(x,y,b) if b==2 then panning=false else drag=nil end end
+function love.mousepressed(x,y,b) if folderDialog then if b==1 then for _,a in ipairs(buttons) do if x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y);return end end end;return end; if b==2 and x<G.getWidth()-350 then panning=true;return end; if b~=1 then return end; for i=#buttons,1,-1 do local a=buttons[i]; if (a[1]<G.getWidth()-350 or i<=panelHeaderCount or y>=panelTop and y<=panelBottom) and x>=a[1] and x<=a[1]+a[3] and y>=a[2] and y<=a[2]+a[4] then a[5](x,y); if a[6] then drag=a[5] end;return end end
+ if tab==4 and effectGroup=='paint' then
+  local a,c=paintPosition(x,y);local e=currentPaint(true)
+  if a and e then if Paint.start(e,a,c,paintSize,paintSoft,paintFlow,paintErase) then painting=e;e.clearAsked=nil;enableEffects() else status='Limite de tracos atingido. Desfaca ou limpe uma pintura.' end end
+ end
+end
+function love.mousemoved(x,y,dx,dy) if panning then panX=panX+dx;panY=panY+dy elseif drag then drag(x,y) elseif painting then local a,b=paintPosition(x,y);if not a then painting=nil elseif Paint.add(painting,a,b) then dirty=true end end end
+function love.mousereleased(x,y,b) if b==2 then panning=false else drag=nil;painting=nil end end
 function love.wheelmoved(x,y) if folderDialog then return end; local mx=love.mouse.getX(); if mx<G.getWidth()-350 then zoom=math.max(.5,math.min(4,zoom+y*.15)) else scroll=math.max(0,math.min(maxScroll,scroll-y*35)) end end
-function love.textinput(t) if folderDialog then if not t:find('[%z\r\n]') then folderBuffer=folderBuffer..t end;return end;if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then colors[hexEdit]=v;colorChanged(hexEdit);hexEdit=nil end end end
+function love.textinput(t) if folderDialog then if not t:find('[%z\r\n]') then folderBuffer=folderBuffer..t end;return end;if hexEdit and t:match('^%x+$') then local v=(hexBuffer..t:upper()):sub(1,6); hexBuffer=v;if #v==6 then if hexEdit=='manualPaint' and paintHex then paintHex.color=v;enableEffects() else colors[hexEdit]=v;colorChanged(hexEdit) end;hexEdit=nil end end end
 function love.keypressed(k) if folderDialog then
  if k=='escape' then closeFolderDialog()
  elseif k=='return' or k=='kpenter' then setFolder(folderBuffer)
  elseif k=='backspace' then folderBuffer=folderBuffer:gsub('[%z\1-\127\194-\244][\128-\191]*$','')
  elseif k=='a' and love.keyboard.isDown('lctrl','rctrl') then folderBuffer=''
  elseif k=='v' and love.keyboard.isDown('lctrl','rctrl') then local value=love.system.getClipboardText() or '';folderBuffer=folderBuffer..value:gsub('[%z\r\n]','') end
- return end;if hexEdit then if k=='backspace' then hexBuffer=hexBuffer:sub(1,-2) elseif k=='escape' then hexEdit=nil;dirty=true end elseif k=='s' and love.keyboard.isDown('lctrl','rctrl') then save() end end
+ return end;if hexEdit then if k=='backspace' then hexBuffer=hexBuffer:sub(1,-2) elseif k=='escape' then hexEdit=nil;dirty=true end elseif love.keyboard.isDown('lctrl','rctrl') then
+ if k=='s' then save()
+ elseif tab==4 and effectGroup=='paint' then
+  local e=currentPaint(false)
+  if k=='z' then if Paint.undo(e) then dirty=true end elseif k=='y' then if Paint.redo(e) then dirty=true end end
+ end
+ end end

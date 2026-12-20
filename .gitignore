@@ -1,0 +1,12 @@
+/assets/
+/generated/
+/originais/
+/exportados/
+/ultimo.txt
+*.png
+*.webp
+*.jpg
+*.jpeg
+*.psd
+*.zip
+*.love

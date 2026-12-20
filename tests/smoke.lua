@@ -1,0 +1,67 @@
+-- Run at repository root. Does not require real or copyrighted artwork.
+unpack=unpack or table.unpack
+math.atan2=math.atan2 or function(y,x) return math.atan(y,x) end
+local fs,draws,uniforms={}, {}, {}
+local mx,my=0,0
+local function obj(path)
+ return setmetatable({path=path}, {__index=function(_,k)
+  if k=='getWidth' or k=='getHeight' then return function()return 2000 end end
+  return function()end
+ end})
+end
+local shader={send=function(_,k,v)uniforms[k]=v end,hasUniform=function()return true end}
+local canvas=obj('canvas')
+canvas.newImageData=function()return obj()end
+local G=setmetatable({
+ newShader=function()return shader end,newCanvas=function()return canvas end,
+ newImage=function(path)return obj(path)end,newFont=function()return obj()end,
+ getDimensions=function()return 1200,850 end,getWidth=function()return 1200 end,
+ draw=function(a) if type(a.path)=='string' and a.path:match('^assets/') then
+  draws[#draws+1]={path=a.path,kind=uniforms.kind,primary=uniforms.primary,full=uniforms.fullBody}
+ end end,
+},{__index=function()return function()end end})
+local categories={'corpos','cabelos/atras','cabelos/frente','cabelos/completos','olhos','sobrancelhas','bocas','narizes','roupas/completas','roupas/superiores','roupas/inferiores','calcados'}
+local counts={Retrato={1,3,3,3,5,4,5,1,6,2,2,0},corpo_inteiro={1,3,3,3,5,4,5,1,8,7,3,4}}
+for mode, values in pairs(counts) do
+ for i,cat in ipairs(categories) do
+  local dir='assets/'..mode..'/'..cat
+  fs[dir]={}
+  for j=1,values[i] do fs[dir][j]=string.format('%03d.png',j) end
+ end
+end
+local written={}
+love={graphics=G, image={newImageData=function()return obj()end},
+ filesystem={getInfo=function(p)return fs[p] and {} end,getDirectoryItems=function(p)return fs[p] or {} end,
+  createDirectory=function()end,write=function(p,x)written[p]=x end,read=function(p)return written[p] end,getSaveDirectory=function()return '.' end},
+ mouse={getPosition=function()return mx,my end,getX=function()return mx end},
+ keyboard={setTextInput=function()end,isDown=function()return false end},
+ math={random=math.random,newRandomGenerator=function()return {random=function()return .5 end}end},
+ system={openURL=function()end}}
+dofile('main.lua')
+local function frame()draws={};love.draw()end
+local function click(x,y)mx,my=x,y;love.mousepressed(x,y,1);love.mousereleased(x,y,1);frame()end
+local function has(part,mode)
+ for i,d in ipairs(draws) do if d.path:find('/'..part..'/',1,true) and d.path:find('/'..mode..'/',1,true) then return i,d end end
+end
+love.load();frame()
+assert(has('corpos','Retrato') and not has('corpos','corpo_inteiro'))
+click(1155,65+43) -- layered hair
+local back=has('cabelos/atras','Retrato')
+assert(back and back<has('corpos','Retrato') and has('cabelos/frente','Retrato'))
+click(400,30)
+assert(has('corpos','corpo_inteiro') and has('calcados','corpo_inteiro'))
+assert(not has('corpos','Retrato'))
+local _,shoe=has('calcados','corpo_inteiro')
+assert(shoe.kind==7 and shoe.full==1)
+assert(math.abs(shoe.primary[1]-0xC2/255)<.001)
+click(300,814) -- Save PNG/project
+assert(written['ultimo.txt']:find('mode=corpo_inteiro',1,true))
+click(280,30)
+assert(has('corpos','Retrato') and has('cabelos/atras','Retrato'))
+click(450,814) -- Restore last full mode
+assert(has('corpos','corpo_inteiro'))
+-- Verify empty package doesn't crash on opening or exporting.
+for k in pairs(fs) do fs[k]=nil end
+love.load();frame();assert(#draws==0)
+click(300,814)
+print('PASS: both catalogues, paired hair and layer order, shoe palette, mode state, save/restore, empty package')

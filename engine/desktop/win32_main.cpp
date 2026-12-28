@@ -32,7 +32,10 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     Shape0,Shape1,Shape2,Shape3,Shape4,
     IrisPrev,IrisNext,IrisPage,Iris0,Iris1,Iris2,Iris3,Iris4,Iris5,Iris6,Iris7,
     EffectGroup,Elevation,Warmth,ShadowColor,BlushColor,Spread,Freckles,FreckleOpacity,FreckleSize,FreckleSeed,
-    TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor};
+    TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
+    PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
+    BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
+    LayerBlur,LayerVisible,AdaptivePreview};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -71,10 +74,10 @@ bool colorDialog(HWND owner,Pixel& color){
     if(!ChooseColorW(&cc))return false;
     color={GetRValue(cc.rgbResult),GetGValue(cc.rgbResult),GetBValue(cc.rgbResult),color.a};return true;
 }
-void drawImage(HDC dc,const Image& image,RECT dest){
+void drawImage(HDC dc,const Image& image,RECT dest,bool lightChecker=false){
     std::vector<std::uint32_t> data(image.pixels().size());
     for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
-        auto p=image.at(x,y);unsigned bg=(x/8+y/8)%2?73:53;
+        auto p=image.at(x,y);unsigned bg=(x/8+y/8)%2?(lightChecker?214:73):(lightChecker?173:53);
         auto blend=[&](unsigned c){return (c*p.a+bg*(255-p.a)+127)/255;};
         data[static_cast<std::size_t>(y)*image.width()+x]=blend(p.b)|(blend(p.g)<<8)|(blend(p.r)<<16);
     }
@@ -88,7 +91,8 @@ struct App{
     HINSTANCE instance{};HWND window{},canvas{},status{};HFONT font{};
     HBRUSH bgBrush{},panelBrush{};std::unique_ptr<EditorSession> session;
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
-    int frameSize{},tab{},previewSize{500},activePreset{};bool pending{},closing{};
+    int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
+    std::optional<Image> brushPreviewImage;
     CanvasViewport view;
     bool panning{},panWithLeft{};int panX{},panY{};UINT32 activePen{};
     int galleryPage{};std::array<std::optional<Image>,6> thumbs;
@@ -184,19 +188,33 @@ struct App{
         slider(EyePupil,3,407,L"Tamanho da pupila (ambos)",70);
         slider(EyeShine,3,452,L"Brilho (ambos)",100);
         button(EyeReset,3,12,500,308,L"Restaurar ajustes da íris");
-        add(PaintTarget,2,12,48,308,19,L"STATIC",L"Camada",SS_LEFT);combo(ChannelBox,2,12,69,308);
-        for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
-        label(2,12,105,300,L"Pincel");combo(PresetBox,2,12,126,308);
-        for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Estampa PNG");
-        button(BrushColor,2,12,158,308,L"Cor do pincel");
-        slider(BrushSize,2,192,L"Tamanho (px)",500);slider(BrushFlow,2,233,L"Fluxo",100);
-        slider(BrushSoftness,2,274,L"Suavidade",100);slider(BrushRotation,2,315,L"Rotação",360);
-        slider(LayerOpacity,2,356,L"Opacidade da camada",100);
-        label(2,12,400,300,L"Mesclagem");combo(LayerBlend,2,12,420,308);
+        add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
+        combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
+        combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
+        combo(PaintPanel,2,12,137,308);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PresetBox,20,12,171,308);
+        for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
+        add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
+        button(BrushColor,20,12,266,308,L"Cor do pincel");
+        combo(ImportMode,20,12,300,156);for(auto t:{L"Estampa colorida",L"Máscara alfa",L"Máscara luminância"})item(ImportMode,t);choose(ImportMode,0);
+        button(Stamp,20,174,298,146,L"Importar PNG…");
+        button(QuickEraser,20,12,334,150,L"Borracha");button(BrushReset,20,170,334,150,L"Restaurar pincel");
+        slider(BrushSize,20,369,L"Tamanho (px)",500);slider(BrushFlow,20,411,L"Fluxo",100);
+        slider(BrushSoftness,20,453,L"Suavidade",100);
+        slider(BrushSpacing,21,171,L"Espaçamento",98);slider(BrushAspect,21,213,L"Formato (proporção)",90);
+        slider(BrushRotation,21,255,L"Rotação",360);
+        combo(PressureCurveBox,21,12,300,156);for(auto t:{L"Pressão linear",L"Pressão suave",L"Pressão firme"})item(PressureCurveBox,t);
+        button(Pressure,21,174,298,146,L"Usar pressão",BS_AUTOCHECKBOX);
+        slider(SizePressure,21,334,L"Pressão no tamanho",100);slider(FlowPressure,21,376,L"Pressão no fluxo",100);
+        combo(BrushTextureBox,21,12,421,308);for(auto t:{L"Sem textura",L"Granulado",L"Giz",L"Tecido"})item(BrushTextureBox,t);
+        slider(BrushTextureAmount,21,453,L"Intensidade da textura",100);
+        slider(LayerOpacity,22,171,L"Opacidade da camada",100);slider(LayerBlur,22,216,L"Desfoque da camada",100);
+        label(22,12,264,300,L"Mesclagem");combo(LayerBlend,22,12,285,308);
         for(auto t:{L"Normal",L"Multiplicar",L"Sobrepor",L"Luz suave",L"Trama",L"Adicionar"})item(LayerBlend,t);
-        button(Undo,2,12,455,150,L"Desfazer");button(Redo,2,170,455,150,L"Refazer");
-        button(Stamp,2,12,490,198,L"Estampa PNG…");button(Pressure,2,216,490,104,L"Pressão",BS_AUTOCHECKBOX);
-        label(2,12,523,308,L"Roda: zoom | botão do meio: mover");
+        button(LayerVisible,22,12,320,308,L"Camada visível",BS_AUTOCHECKBOX);
+        button(AdaptivePreview,22,12,362,308,L"Prévia leve durante o traço",BS_AUTOCHECKBOX);check(AdaptivePreview,true);
+        label(22,12,407,308,L"Restaura a qualidade escolhida ao finalizar.");
+        button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
     void layout(){
@@ -209,7 +227,7 @@ struct App{
             int x=a.group==-1?a.x:panelX+a.x;
             int y=a.group==-1?a.y:toolbarHeight+a.y;
             MoveWindow(a.hwnd,x,y,a.w,a.h,TRUE);
-            ShowWindow(a.hwnd,a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)?SW_SHOW:SW_HIDE);
+            ShowWindow(a.hwnd,a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)||(tab==2&&a.group==20+paintPanel)?SW_SHOW:SW_HIDE);
         }
         InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
     }
@@ -269,6 +287,11 @@ struct App{
     }
     bool drawGallery(const DRAWITEMSTRUCT& draw){
         int id=static_cast<int>(draw.CtlID),ordinal=0;
+        if(id==BrushPreviewBox){
+            RECT r=draw.rcItem;FillRect(draw.hDC,&r,panelBrush);InflateRect(&r,-3,-3);
+            if(brushPreviewImage)drawImage(draw.hDC,*brushPreviewImage,r,true);
+            return true;
+        }
         const std::optional<Image>* thumbnail=nullptr;
         bool active=false;
         if(id>=Gallery0&&id<=Gallery5){
@@ -342,25 +365,51 @@ struct App{
             slide(TextureScale,int(std::lround(finish.textureScale*100))-70);
             slide(FinishShadow,int(finish.shadow*100));slide(FinishRim,int(finish.rim*100));slide(FinishLine,int(finish.line*100));
         }
-        refreshEyes();choose(ChannelBox,static_cast<int>(session->channel()));
-        setText(BrushColor,L"Cor do pincel   "+hex(session->brush().color));slide(BrushSize,int(session->brush().size));slide(BrushFlow,int(session->brush().flow*100));
-        choose(PresetBox,activePreset);
-        SendMessageW(control(BrushSize),TBM_SETRANGEMAX,TRUE,
-            session->brush().image.get()?2000:500);
-        slide(BrushSize,int(session->brush().size));
-        setText(PaintTarget,std::wstring(L"Camada: ")+categoryNames[static_cast<int>(session->category())-1]);
-        bool paint=session->canPaint();
-        for(int id:{ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,LayerOpacity,Undo,Redo,Stamp})EnableWindow(control(id),paint);
-        // Query opacity without loading a fresh editable layer just for the panel.
-        slide(LayerOpacity,int(session->layerOpacity()*100));
-        slide(BrushSoftness,int(session->brush().softness*100));slide(BrushRotation,int(std::fmod(session->brush().rotation+360.f,360.f)));
-        choose(LayerBlend,static_cast<int>(session->layerBlend())-1);check(Pressure,session->brush().usePressure);
-        for(int id:{BrushSoftness,BrushRotation,LayerBlend,Pressure})EnableWindow(control(id),paint);
+        refreshEyes();syncPaint();
+    }
+    void refreshBrushPreview(){
+        if(tab==2&&paintPanel==0){
+            brushPreviewImage=session->brushPreview(300,55);
+            InvalidateRect(control(BrushPreviewBox),nullptr,TRUE);
+        }
+    }
+    void syncHistory(){
+        EnableWindow(control(Undo),session->canPaint()&&session->canUndo());
+        EnableWindow(control(Redo),session->canPaint()&&session->canRedo());
+    }
+    void syncPaint(){
+        choose(PaintCategoryBox,static_cast<int>(session->category())-1);
+        choose(ChannelBox,static_cast<int>(session->channel()));
+        const auto& b=session->brush();
+        choose(PresetBox,static_cast<int>(session->activePresetIndex()));
+        setText(BrushColor,L"Cor do pincel   "+hex(b.color));
+        SendMessageW(control(BrushSize),TBM_SETRANGEMAX,TRUE,b.image.get()?2000:500);
+        slide(BrushSize,int(b.size));slide(BrushFlow,int(b.flow*100));slide(BrushSoftness,int(b.softness*100));
+        slide(BrushRotation,int(std::fmod(b.rotation+360.f,360.f)));
+        slide(BrushSpacing,int(std::lround(b.spacing*100))-2);slide(BrushAspect,int(std::lround(b.aspect*100))-10);
+        choose(PressureCurveBox,static_cast<int>(b.pressureCurve));check(Pressure,b.usePressure);
+        slide(SizePressure,int(b.sizePressure*100));slide(FlowPressure,int(b.flowPressure*100));
+        choose(BrushTextureBox,static_cast<int>(b.texture));slide(BrushTextureAmount,int(b.textureAmount*100));
+        setText(QuickEraser,b.erase?L"Voltar ao pincel":L"Borracha");
+        bool paint=session->canPaint(),visible=session->layerVisible();
+        setText(PaintTarget,paint?(visible?L"Peça para pintar":L"Camada oculta"):L"Selecione uma peça editável");
+        for(int id:{ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,BrushSoftness,BrushRotation,LayerOpacity,Stamp,Pressure,LayerBlend,BrushReset,
+                    QuickEraser,ImportMode,BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,LayerBlur,LayerVisible})
+            EnableWindow(control(id),paint);
+        slide(LayerOpacity,int(session->layerOpacity()*100));slide(LayerBlur,int(session->layerBlur()*100));
+        choose(LayerBlend,static_cast<int>(session->layerBlend())-1);check(LayerVisible,visible);check(AdaptivePreview,adaptivePreview);
+        syncHistory();refreshBrushPreview();
+    }
+    void importBrush(){
+        auto path=dialogFile(window,false,L"Imagem PNG (*.png)\0*.png\0\0",L"png");
+        if(path.empty())return;
+        int mode=selected(ImportMode);
+        session->stampImage(path,mode==1?ImageBrushMode::AlphaMask:mode==2?ImageBrushMode::LuminanceMask:ImageBrushMode::ColorStamp);
     }
     void requestFrame(){if(!pending&&!closing){pending=true;SetTimer(window,1,20,nullptr);}}
     void render(){
         pending=false;KillTimer(window,1);
-        auto& e=session->engine();int size=std::min(e.canvasSize(),previewSize);
+        auto& e=session->engine();int size=session->previewResolution(previewSize,adaptivePreview);
         auto image=e.renderPreview(size);frameSize=image.width();pixels.resize(image.pixels().size());
         for(int y=0;y<frameSize;++y)for(int x=0;x<frameSize;++x){
             auto p=image.at(x,y);unsigned checker=((x/std::max(1,frameSize/24)+y/std::max(1,frameSize/24))%2)?72:57;
@@ -370,7 +419,7 @@ struct App{
         auto mem=e.memoryStats();std::wstring message=L"Prévia "+std::to_wstring(frameSize)+L" px    |    Zoom "+std::to_wstring(static_cast<int>(view.zoom()*100))+L"%    |    "+std::to_wstring(mem.estimatedBytes()/1048576)+L" MiB em buffers";
         if(!e.selected(Category::Body))message+=L"    |    Selecione uma pasta com assets";
         if(session->dirty())message+=L"    |    Alterações não salvas";
-        SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
+        syncHistory();SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
     }
     void paintCanvas(){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(canvas,&ps);
@@ -400,18 +449,18 @@ struct App{
             int n=selected(id);if(n<0)return;
             switch(id){
                 case ModeBox:session->setMode(n?Mode::WholeBody:Mode::Portrait);sync();break;
-                case EffectTargetBox:case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
+                case PaintCategoryBox:case EffectTargetBox:case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
                 case AssetBox:session->select(n+(session->category()==Category::Body?1:0));sync();break;
                 case Quality:previewSize=n==0?500:n==1?1000:e.canvasSize();break;
                 case ChannelBox:session->setChannel(static_cast<Channel>(n));sync();break;
+                case PaintPanel:paintPanel=n;layout();syncPaint();return;
                 case PresetBox:
-                    if(static_cast<std::size_t>(n)<brushPresets().size()){
-                        session->usePreset(brushPresets()[n].id);activePreset=n;
-                    }else if(!session->brush().image.get()){
-                        auto path=dialogFile(window,false,L"Imagem PNG (*.png)\0*.png\0\0",L"png");
-                        if(!path.empty()){session->stampImage(path);activePreset=n;}
-                    }
-                    sync();break;
+                    if(static_cast<std::size_t>(n)<brushPresets().size())session->usePreset(brushPresets()[n].id);
+                    else if(session->hasImageBrush())session->useImageBrush();
+                    else importBrush();
+                    syncPaint();return;
+                case PressureCurveBox:session->brush().pressureCurve=static_cast<PressureCurve>(n);refreshBrushPreview();return;
+                case BrushTextureBox:session->brush().texture=static_cast<BrushTexture>(n);refreshBrushPreview();return;
                 case TextureStyle:if(e.selected(session->category())){e.finish(session->category()).textureStyle=n;session->markDirty();}break;
                 case EffectGroup:effectGroup=n;layout();return;
                 case EyeShapeBox:session->selectEyeShape(n);sync();break;
@@ -447,10 +496,14 @@ struct App{
                 auto& p=e.palette();auto& value=id==ShadowColor?p.shadowColor:id==BlushColor?p.blushColor:p.lineColor;
                 if(colorDialog(window,value)){session->markDirty();sync();}break;
             }
-            case Pressure:session->brush().usePressure=checked(id);return;
+            case Pressure:session->brush().usePressure=checked(id);refreshBrushPreview();return;
+            case QuickEraser:if(tab==2&&session->canPaint()){session->toggleEraser();syncPaint();}return;
+            case BrushReset:session->resetBrush();syncPaint();return;
+            case AdaptivePreview:adaptivePreview=checked(id);break;
+            case LayerVisible:if(session->canPaint()){session->setLayerVisible(checked(id));syncPaint();}break;
             case Root:{
                 if(!discard())return;auto dir=chooseRoot(window);if(dir.empty())return;
-                auto replacement=std::make_unique<EditorSession>(dir);session=std::move(replacement);root=dir;project.clear();activePreset=0;view.reset();sync();break;
+                auto replacement=std::make_unique<EditorSession>(dir);session=std::move(replacement);root=dir;project.clear();view.reset();sync();break;
             }
             case Open:{
                 if(!discard())return;auto path=dialogFile(window,false,L"Projetos Avatar (*.avatar;*.txt)\0*.avatar;*.txt\0\0",L"avatar");
@@ -467,10 +520,10 @@ struct App{
             case Random:e.randomize();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
-            case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;sync();break;}
+            case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
             case Undo:session->undo();break;
             case Redo:session->redo();break;
-            case Stamp:{auto path=dialogFile(window,false,L"Imagem PNG (*.png)\0*.png\0\0",L"png");if(!path.empty()){session->stampImage(path);activePreset=static_cast<int>(brushPresets().size());sync();}break;}
+            case Stamp:importBrush();syncPaint();return;
             default:return;
         }
         requestFrame();
@@ -496,10 +549,16 @@ struct App{
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
             case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
-            case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));return;
-            case BrushFlow:session->brush().flow=value;return;
-            case BrushSoftness:session->brush().softness=value;return;
-            case BrushRotation:session->brush().rotation=static_cast<float>(n);return;
+            case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
+            case BrushFlow:session->brush().flow=value;refreshBrushPreview();return;
+            case BrushSoftness:session->brush().softness=value;refreshBrushPreview();return;
+            case BrushRotation:session->brush().rotation=static_cast<float>(n);refreshBrushPreview();return;
+            case BrushSpacing:session->brush().spacing=(n+2)/100.f;refreshBrushPreview();return;
+            case BrushAspect:session->brush().aspect=(n+10)/100.f;refreshBrushPreview();return;
+            case SizePressure:session->brush().sizePressure=value;refreshBrushPreview();return;
+            case FlowPressure:session->brush().flowPressure=value;refreshBrushPreview();return;
+            case BrushTextureAmount:session->brush().textureAmount=value;refreshBrushPreview();return;
+            case LayerBlur:if(session->canPaint())session->setLayerBlur(value);break;
             case LayerOpacity:if(session->canPaint())session->setLayerOpacity(value);break;
             default:return;
         }
@@ -625,7 +684,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(hwnd,show);UpdateWindow(hwnd);
         ACCEL bindings[]={{FVIRTKEY|FCONTROL,'Z',Undo},{FVIRTKEY|FCONTROL,'Y',Redo},
             {FVIRTKEY|FCONTROL|FSHIFT,'Z',Redo},{FVIRTKEY|FCONTROL,'S',Save},
-            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView}};
+            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser}};
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){

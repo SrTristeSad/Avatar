@@ -66,7 +66,56 @@ void EditorSession::setChannel(Channel c){
 }
 void EditorSession::setMode(Mode m){cancelStroke();engine_.switchMode(m);markDirty();}
 void EditorSession::select(int ordinal){cancelStroke();engine_.select(category_,ordinal);markDirty();}
-void EditorSession::usePreset(std::string_view id){cancelStroke();brush_=makeBrushPreset(id,brush_.color);}
+void EditorSession::rememberBrush(){
+    if(activePreset_==brushPresets().size())imageBrush_=brush_;
+    else modifiedPresets_[activePreset_]=brush_;
+}
+void EditorSession::usePreset(std::string_view id){
+    auto presets=brushPresets();
+    auto it=std::find_if(presets.begin(),presets.end(),[&](const BrushPreset& p){return p.id==id;});
+    if(it==presets.end())throw std::invalid_argument("unknown brush preset");
+    const auto index=static_cast<std::size_t>(it-presets.begin());
+    if(index==activePreset_)return;
+    cancelStroke();auto color=brush_.color;rememberBrush();
+    if(!brush_.erase)previousPaintPreset_=activePreset_;
+    auto saved=modifiedPresets_.find(index);
+    brush_=saved==modifiedPresets_.end()?makeBrushPreset(id,color):saved->second;
+    brush_.color=color;activePreset_=index;
+}
+void EditorSession::useImageBrush(){
+    if(activePreset_==brushPresets().size())return;
+    if(!imageBrush_)throw std::logic_error("no imported brush");
+    cancelStroke();auto color=brush_.color;rememberBrush();
+    if(!brush_.erase)previousPaintPreset_=activePreset_;
+    brush_=*imageBrush_;brush_.color=color;activePreset_=brushPresets().size();
+}
+void EditorSession::toggleEraser(){
+    if(!brush_.erase){usePreset("eraser");return;}
+    if(previousPaintPreset_==brushPresets().size()&&imageBrush_)useImageBrush();
+    else usePreset(brushPresets()[previousPaintPreset_].id);
+}
+void EditorSession::resetBrush(){
+    cancelStroke();auto color=brush_.color;
+    brush_=activePreset_==brushPresets().size()?imageDefault_.value():makeBrushPreset(brushPresets()[activePreset_].id,color);
+    brush_.color=color;
+}
+Image EditorSession::brushPreview(int width,int height)const{
+    if(width<32||width>512||height<24||height>192)throw std::invalid_argument("invalid brush preview size");
+    Layer preview(width,height,Blend::Normal);
+    Brush sample=brush_;
+    sample.size=std::min(sample.size,static_cast<float>(height)*.7f);
+    if(sample.erase){
+        Brush fill;fill.color={103,112,128,255};fill.size=static_cast<float>(height)*2;fill.usePressure=false;
+        preview.paint({fill,{{0,height*.5f,1},{static_cast<float>(width),height*.5f,1}}});
+    }
+    preview.paint({sample,{{width*.10f,height*.65f,.25f},{width*.35f,height*.32f,.6f},
+                          {width*.65f,height*.68f,1},{width*.90f,height*.35f,.4f}}});
+    return preview.raster();
+}
+int EditorSession::previewResolution(int requested,bool adaptive)const{
+    if(requested<1)throw std::invalid_argument("invalid preview resolution");
+    return std::min({engine_.canvasSize(),requested,adaptive&&strokeActive()?500:engine_.canvasSize()});
+}
 unsigned EditorSession::colorCount()const noexcept{
     switch(category_){
         case Category::Outfit:case Category::Upper:case Category::Lower:case Category::Socks:case Category::Shoes:return 3;
@@ -123,16 +172,34 @@ Point EditorSession::point(Rect viewport,int x,int y,float pressure)const{
     return {coord(x,viewport.x0,viewport.width()),coord(y,viewport.y0,viewport.height()),pressure};
 }
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
-    if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
     auto& target=layer();target.beginStroke(brush_,point(viewport,x,y,pressure));strokeLayer_=&target;
     return true;
 }
 void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){if(strokeLayer_&&!viewport.empty())strokeLayer_->appendPoint(point(viewport,x,y,pressure));}
 void EditorSession::endStroke(){if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}}
 void EditorSession::cancelStroke(){if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}}
-bool EditorSession::undo(){cancelStroke();if(!canPaint())return false;bool result=layer().undo();if(result)markDirty();return result;}
-bool EditorSession::redo(){cancelStroke();if(!canPaint())return false;bool result=layer().redo();if(result)markDirty();return result;}
-void EditorSession::stampImage(const std::filesystem::path& png){cancelStroke();brush_=loadImageBrush(png,ImageBrushMode::ColorStamp);}
+bool EditorSession::undo(){cancelStroke();if(!canPaint()||!canUndo())return false;bool result=layer().undo();if(result)markDirty();return result;}
+bool EditorSession::redo(){cancelStroke();if(!canPaint()||!canRedo())return false;bool result=layer().redo();if(result)markDirty();return result;}
+void EditorSession::stampImage(const std::filesystem::path& png,ImageBrushMode mode){
+    auto imported=loadImageBrush(png,mode,brush_.color);
+    cancelStroke();rememberBrush();
+    if(!brush_.erase&&activePreset_!=brushPresets().size())previousPaintPreset_=activePreset_;
+    brush_=imported;imageDefault_=imported;imageBrush_=imported;activePreset_=brushPresets().size();
+}
+const Layer* EditorSession::existingLayer()const{
+    if(auto* piece=engine_.editedPiece(category_)){
+        auto it=piece->layers().find(channel_);
+        if(it!=piece->layers().end())return &it->second;
+    }
+    return nullptr;
+}
+bool EditorSession::canUndo()const{auto p=existingLayer();return p&&p->canUndo();}
+bool EditorSession::canRedo()const{auto p=existingLayer();return p&&p->canRedo();}
+float EditorSession::layerBlur()const{auto p=existingLayer();return p?p->blur():0;}
+bool EditorSession::layerVisible()const{auto p=existingLayer();return !p||p->visible();}
+void EditorSession::setLayerBlur(float value){cancelStroke();layer().setBlur(value);markDirty();}
+void EditorSession::setLayerVisible(bool value){cancelStroke();layer().setVisible(value);markDirty();}
 float EditorSession::layerOpacity()const{
     if(auto* piece=engine_.editedPiece(category_)){
         auto it=piece->layers().find(channel_);

@@ -172,6 +172,8 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
+    bool canUndo() const noexcept{return !history_.empty();}
+    bool canRedo() const noexcept{return !redo_.empty();}
     // Cache only changes to blocks; eviction never removes editable strokes.
     void setHistoryCacheBudget(std::size_t bytes);
     std::size_t historyCacheBudget() const noexcept{return historyBudget_;}

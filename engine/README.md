@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 14, 0.14.0)
+# Avatar Studio Native — núcleo C++ (etapa 15, 0.15.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -633,9 +633,32 @@ com uma mesa digitalizadora e driver Windows Ink.
 - O controlador C++ testa miniaturas, validação dos intervalos, seleção de
   formato, independência da peça ativa e persistência da heterocromia.
 
+## Pintura nativa e prévia adaptativa (etapa 15)
+
+- A aba Pintura permite escolher diretamente a categoria e o canal. Três
+  painéis organizam os pincéis, sua dinâmica e a camada ativa.
+- Prévia do traço rasterizada pelo próprio núcleo, com pressão variável e
+  dimensões limitadas à área da amostra. Não modifica o avatar.
+- Os ajustes de cada preset são lembrados durante a sessão; cor é compartilhada.
+  Ctrl+E alterna entre a borracha e o último pincel, também para PNG importado.
+  Restaurar pincel recupera os parâmetros originais sem mudar a cor.
+- Importação PNG em três modos existentes no motor: estampa colorida,
+  máscara alfa e máscara de luminância. O último PNG continua disponível
+  ao trocar de preset. A biblioteca de pincéis da sessão não é gravada como
+  preferência global; os pincéis usados nos traços permanecem no projeto.
+- Ajustes de espaçamento, proporção, rotação, curva de pressão, influência
+  no tamanho e fluxo, textura e intensidade. Camada com visibilidade,
+  desfoque, opacidade e mesclagem; camadas ocultas não recebem novos traços.
+  Botões de histórico refletem a disponibilidade de undo/redo sem criar camadas.
+- Prévia adaptativa opcional: enquanto um traço está ativo, limita a composição
+  de tela a 500 px (ou resolução escolhida menor). Ao concluir/cancelar o
+  traço, restaura a qualidade escolhida. A pintura e a exportação mantêm
+  sempre a resolução do projeto. Não é execução assíncrona nem garantia de FPS.
+
 ## Próximas migrações
 
-1. Refinar a interface e a resposta do desenho em alta resolução.
+1. Melhorar a continuidade e latência dos eventos de caneta, e validar a
+   pintura em alta resolução no Windows.
 2. Avaliar componentes adicionais do Krita e validar a interação no Windows
    com o acervo real.
 
@@ -645,4 +668,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 13 passou no CI; a etapa 14 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 14 passou no CI; a etapa 15 requer nova compilação e validação visual.

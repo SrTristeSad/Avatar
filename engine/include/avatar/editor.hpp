@@ -41,6 +41,13 @@ public:
     void setMode(Mode mode);
     void select(int ordinal);
     void usePreset(std::string_view id);
+    void resetBrush();
+    void toggleEraser();
+    std::size_t activePresetIndex()const noexcept{return activePreset_;}
+    bool hasImageBrush()const noexcept{return imageBrush_.has_value()||brush_.image.get();}
+    void useImageBrush();
+    Image brushPreview(int width=240,int height=64)const;
+    int previewResolution(int requested,bool adaptive=true)const;
     unsigned colorCount()const noexcept;
     Pixel color(unsigned slot)const;
     void setColor(unsigned slot,Pixel color);
@@ -53,7 +60,13 @@ public:
     void cancelStroke();
     bool undo();
     bool redo();
-    void stampImage(const std::filesystem::path& png);
+    void stampImage(const std::filesystem::path& png,ImageBrushMode mode=ImageBrushMode::ColorStamp);
+    bool canUndo()const;
+    bool canRedo()const;
+    float layerBlur()const;
+    bool layerVisible()const;
+    void setLayerBlur(float value);
+    void setLayerVisible(bool value);
     void setLayerOpacity(float value);
     float layerOpacity()const;
     Blend layerBlend()const;
@@ -79,10 +92,16 @@ private:
     Pixel& paletteSlot(unsigned slot);
     Point point(Rect viewport,int x,int y,float pressure)const;
     Layer& layer();
+    const Layer* existingLayer()const;
+    void rememberBrush();
     CharacterEngine engine_;
     Category category_{Category::Outfit};
     Channel channel_{Channel::Drawing};
     Brush brush_{makeBrushPreset("ink",{40,35,45,255})};
+    std::size_t activePreset_{};
+    std::size_t previousPaintPreset_{};
+    std::map<std::size_t,Brush> modifiedPresets_;
+    std::optional<Brush> imageBrush_,imageDefault_;
     Layer* strokeLayer_{};
     bool dirty_{false};
     struct Thumb{std::filesystem::path path;int size;Image image;std::uint64_t used;};

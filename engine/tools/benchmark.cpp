@@ -49,6 +49,7 @@ int main(){
     layer.beginStroke(Brush{{120,40,80,255},40,.3f,.8f,false,true},{700,1300,1});
     measure("live brush",4,[&](int i){layer.appendPoint({720.f+20*i,1300.f+20*i,1});render();});
     layer.endStroke();
+    std::cout<<"paint tiles: "<<layer.allocatedTileCount()<<", raster KiB: "<<layer.allocatedRasterBytes()/1024.0<<'\n';
     auto stats=engine.renderStats();
     std::cout<<"cached piece MiB: "<<stats.cachedPieceBytes/1048576.0
              <<", final frame MiB: "<<stats.cachedFrameBytes/1048576.0

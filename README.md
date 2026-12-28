@@ -1,6 +1,6 @@
 # Avatar Studio — 1.6
 
-> **Migração C++ em andamento:** a sétima etapa do novo núcleo de pintura, composição, efeitos, projetos editáveis, renderização otimizada, pincéis avançados e estampas PNG está em [engine/README.md](engine/README.md). A versão Lua 1.6 abaixo continua disponível e não foi substituída nesta etapa.
+> **Migração C++ em andamento:** a oitava etapa do novo núcleo de pintura, composição, efeitos, projetos editáveis, renderização otimizada, pincéis avançados, estampas PNG e raster esparso está em [engine/README.md](engine/README.md). A versão Lua 1.6 abaixo continua disponível e não foi substituída nesta etapa.
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 

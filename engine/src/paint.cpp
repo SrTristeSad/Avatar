@@ -118,7 +118,7 @@ float textureCoverage(const Brush& brush,int x,int y){
     }
     return 1-brush.textureAmount*(1-pattern);
 }
-void stamp(Image& target, const Brush& brush, Point p) {
+void stamp(detail::TiledRaster& target, const Brush& brush, Point p) {
     const float pressure=mappedPressure(brush,p.pressure);
     const float flow=pressureFactor(pressure,brush.flowPressure);
     const float size=pressureFactor(pressure,brush.sizePressure);
@@ -168,16 +168,17 @@ void stamp(Image& target, const Brush& brush, Point p) {
         if (alpha <= 0) continue;
         if(textured)alpha*=textureCoverage(brush,x,y);
         if(alpha<=0)continue;
-        auto& pixel = target.at(x,y);
+        auto pixel = target.at(x,y);
         if (brush.erase) {
             pixel.a = byte(f(pixel.a) * (1-alpha*f(brush.color.a)));
             if (!pixel.a) pixel = {};
         } else {
             pixel = over(pixel,paintColor,alpha);
         }
+        target.set(x,y,pixel);
     }
 }
-void segment(Image& target,const Brush& brush,Point a,Point b) {
+void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b) {
     float d=std::hypot(b.x-a.x,b.y-a.y);
     if(d==0&&a.pressure==b.pressure)return;
     const float minPressure=std::max(.05f,pressureFactor(mappedPressure(brush,std::min(a.pressure,b.pressure)),brush.sizePressure));
@@ -187,7 +188,7 @@ void segment(Image& target,const Brush& brush,Point a,Point b) {
         stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t});
     }
 }
-void rasterize(Image& target,const Stroke& s){
+void rasterize(detail::TiledRaster& target,const Stroke& s){
     stamp(target,s.brush,s.points.front());
     for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i]);
 }
@@ -221,7 +222,8 @@ void sameSize(const Image& a,const Image& b) {
 void validateMask(const Image& image,const std::vector<std::uint8_t>& mask) {
     if(!mask.empty()&&mask.size()!=image.pixels().size()) throw std::invalid_argument("mask size mismatch");
 }
-Pixel blurred(const Image& image,int x,int y,int dx,int dy){
+template<class Raster>
+Pixel blurred(const Raster& image,int x,int y,int dx,int dy){
     float a=0,r=0,g=0,b=0;
     for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
         auto p=image.at(std::clamp(x+i*dx,0,image.width()-1),std::clamp(y+j*dy,0,image.height()-1));
@@ -231,7 +233,8 @@ Pixel blurred(const Image& image,int x,int y,int dx,int dy){
     return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a/16.f)}:Pixel{};
 }
 // The destination is a crop; overlay and mask retain original canvas coordinates.
-void applyRegion(Image& image,int ox,int oy,const Image& overlay,Blend mode,float opacity,
+template<class Raster>
+void applyRegion(Image& image,int ox,int oy,const Raster& overlay,Blend mode,float opacity,
                  const std::vector<std::uint8_t>& mask,float blur,Rect affected) {
     opacity=unit(opacity);
     const int dx=static_cast<int>(std::lround(blur*.018f*overlay.width())),dy=static_cast<int>(std::lround(blur*.018f*overlay.height()));
@@ -243,7 +246,7 @@ void applyRegion(Image& image,int ox,int oy,const Image& overlay,Blend mode,floa
         auto i=static_cast<std::size_t>(y)*overlay.width()+x;
         auto& p=image.data()[static_cast<std::size_t>(y-oy)*image.width()+x-ox];
         if(!p.a||(!mask.empty()&&!mask[i]))continue;
-        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.data()[i],
+        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.at(x,y),
                   opacity*(mask.empty()?1.f:f(mask[i])),mode);
     }
 }
@@ -337,18 +340,75 @@ Rect Image::alphaBounds() const noexcept {
     return bounds.empty()?Rect{}:bounds;
 }
 bool PieceKey::operator<(const PieceKey& o) const {return std::tie(catalog,category,id)<std::tie(o.catalog,o.category,o.id);}
-Layer::Layer(int w,int h,Blend b):width_(w),height_(h),blend_(b){count(w,h);changed();}
-const Image& Layer::raster()const{
-    if(!raster_)raster_.emplace(width_,height_);
-    return *raster_;
+detail::TiledRaster::TiledRaster(int w,int h)
+    :width_(w),height_(h),columns_(0),rows_(0){
+    count(w,h);
+    columns_=(w+tileSize-1)/tileSize;rows_=(h+tileSize-1)/tileSize;
 }
-Image& Layer::writableRaster(){
-    if(!raster_)raster_.emplace(width_,height_);
-    return *raster_;
+std::size_t detail::TiledRaster::index(int x,int y)const noexcept{
+    return static_cast<std::size_t>(y/tileSize)*columns_+x/tileSize;
 }
-std::size_t Layer::allocatedRasterBytes()const noexcept{
-    return raster_?raster_->pixels().size()*sizeof(Pixel):0;
+std::size_t detail::TiledRaster::offset(int x,int y)noexcept{
+    return static_cast<std::size_t>(y%tileSize)*tileSize+x%tileSize;
 }
+Pixel detail::TiledRaster::at(int x,int y)const noexcept{
+    if(blocks_.empty())return {};
+    const auto& block=blocks_[index(x,y)];
+    return block?block->pixels[offset(x,y)]:Pixel{};
+}
+void detail::TiledRaster::set(int x,int y,Pixel pixel){
+    const bool nonzero=pixel!=Pixel{};
+    if(blocks_.empty()){
+        if(!nonzero)return;
+        blocks_.resize(static_cast<std::size_t>(columns_)*rows_);
+    }
+    auto& block=blocks_[index(x,y)];
+    if(!block){
+        if(!nonzero)return;
+        block=std::make_shared<Block>();++occupied_;
+    }
+    const auto pos=offset(x,y);
+    const auto previous=block->pixels[pos];
+    if(previous==pixel)return;
+    if(block.use_count()!=1)block=std::make_shared<Block>(*block);
+    const bool wasNonzero=previous!=Pixel{};
+    block->pixels[pos]=pixel;
+    if(nonzero&&!wasNonzero)++block->nonzero;
+    if(!nonzero&&wasNonzero)--block->nonzero;
+    if(!block->nonzero){block.reset();--occupied_;}
+    if(flat_)flat_->data()[static_cast<std::size_t>(y)*width_+x]=pixel;
+}
+void detail::TiledRaster::clear()noexcept{
+    blocks_.clear();occupied_=0;
+    if(flat_)std::fill_n(flat_->data(),flat_->pixels().size(),Pixel{});
+}
+std::vector<Rect> detail::TiledRaster::tileBounds()const{
+    std::vector<Rect> out;out.reserve(occupied_);
+    if(blocks_.empty())return out;
+    for(int ty=0;ty<rows_;++ty)for(int tx=0;tx<columns_;++tx){
+        if(!blocks_[static_cast<std::size_t>(ty)*columns_+tx])continue;
+        out.push_back({tx*tileSize,ty*tileSize,std::min(width_,(tx+1)*tileSize),std::min(height_,(ty+1)*tileSize)});
+    }
+    return out;
+}
+const Image& detail::TiledRaster::snapshot()const{
+    if(!flat_){
+        flat_.emplace(width_,height_);
+        for(auto rect:tileBounds())for(int y=rect.y0;y<rect.y1;++y)
+            for(int x=rect.x0;x<rect.x1;++x)flat_->data()[static_cast<std::size_t>(y)*width_+x]=at(x,y);
+    }
+    return *flat_;
+}
+std::size_t detail::TiledRaster::allocatedBytes()const noexcept{
+    return occupied_*tileSize*tileSize*sizeof(Pixel)+(flat_?flat_->pixels().size()*sizeof(Pixel):0);
+}
+Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){changed();}
+const Image& Layer::raster()const{return raster_.snapshot();}
+Pixel Layer::pixelAt(int x,int y)const{
+    if(x<0||y<0||x>=raster_.width()||y>=raster_.height())throw std::out_of_range("pixel outside layer");
+    return raster_.at(x,y);
+}
+std::size_t Layer::allocatedRasterBytes()const noexcept{return raster_.allocatedBytes();}
 void Layer::changed() noexcept{revision_=avatar::revision();}
 void Layer::setOpacity(float value){value=unit(value);if(opacity_!=value){opacity_=value;changed();}}
 void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;changed();}}
@@ -357,25 +417,24 @@ void Layer::setVisible(bool value) noexcept{if(visible_!=value){visible_=value;c
 void Layer::include(const Brush& brush,Point p){
     const float radius=(std::max(.5f,brush.size*.5f)+.5f)*tipExtent(brush)+2;
     Rect region{std::max(0,static_cast<int>(std::floor(p.x-radius))),std::max(0,static_cast<int>(std::floor(p.y-radius))),
-                std::min(width_,static_cast<int>(std::ceil(p.x+radius+1))),
-                std::min(height_,static_cast<int>(std::ceil(p.y+radius+1)))};
+                std::min(raster_.width(),static_cast<int>(std::ceil(p.x+radius+1))),
+                std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
     affected_=unite(affected_,region);
 }
 void Layer::beginStroke(Brush brush,Point point){
     if(active_)throw std::logic_error("stroke already active");
-    Stroke s{brush,{point}};validate(s,width_,height_);
+    Stroke s{brush,{point}};validate(s,raster_.width(),raster_.height());
     std::size_t n=committedPoints_+1;
     if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
-    auto& target=writableRaster();
-    active_=std::move(s);stamp(target,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
+    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
 }
 void Layer::appendPoint(Point point){
     if(!active_)throw std::logic_error("no active stroke");
-    Stroke next{active_->brush,{point}};validate(next,width_,height_);
+    Stroke next{active_->brush,{point}};validate(next,raster_.width(),raster_.height());
     std::size_t n=committedPoints_+active_->points.size()+1;
     if(n>maxPoints)throw std::length_error("layer painting history full");
     Point prev=active_->points.back();active_->points.push_back(next.points.front());
-    segment(*raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
+    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
 }
 void Layer::endStroke(){
     if(!active_)throw std::logic_error("no active stroke");
@@ -385,23 +444,19 @@ void Layer::cancelStroke(){if(active_){active_.reset();rebuild();}}
 
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
-    validate(s,width_,height_);
+    validate(s,raster_.width(),raster_.height());
     std::size_t points=s.points.size()+committedPoints_;
     if(history_.size()>=maxStrokes||points>maxPoints) throw std::length_error("layer painting history full");
-    auto& target=writableRaster();
     history_.push_back(std::move(s));
     redo_.clear();
     committedPoints_=points;
-    rasterize(target,history_.back());
+    rasterize(raster_,history_.back());
     for(auto p:history_.back().points)include(history_.back().brush,p);
     changed();
 }
 void Layer::rebuild() {
-    for(int y=affected_.y0;y<affected_.y1;++y)
-        std::fill(raster_->data()+static_cast<std::size_t>(y)*width_+affected_.x0,
-                  raster_->data()+static_cast<std::size_t>(y)*width_+affected_.x1,Pixel{});
-    affected_={};
-    for(const auto& s:history_){rasterize(*raster_,s);for(auto p:s.points)include(s.brush,p);}
+    raster_.clear();affected_={};
+    for(const auto& s:history_){rasterize(raster_,s);for(auto p:s.points)include(s.brush,p);}
     changed();
 }
 bool Layer::undo(){
@@ -412,7 +467,7 @@ bool Layer::undo(){
 bool Layer::redo(){
     if(active_)throw std::logic_error("stroke active");
     if(redo_.empty()) return false;
-    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(*raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
+    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
 }
 Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(source)),editableMask_(std::move(mask)){
     validateMask(source_,editableMask_);
@@ -462,8 +517,16 @@ Image Piece::renderRegion(const Image& recolored,int ox,int oy) const{
         }
         auto it=layers_.find(ch);
         if(it!=layers_.end()&&it->second.visible()&&it->second.opacity()>0&&(!it->second.strokes().empty()||it->second.strokeActive())){
-            sameSize(source_,it->second.raster());
-            applyRegion(out,ox,oy,it->second.raster(),it->second.blend(),it->second.opacity(),editableMask_,it->second.blur(),it->second.affectedBounds());
+            const auto& layer=it->second;
+            if(!layer.allocatedTileCount())continue;
+            if(layer.blur()==0){
+                // Disjoint tiles skip untouched gaps between distant strokes.
+                for(auto bounds:layer.raster_.tileBounds())
+                    applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,0,bounds);
+            }else{
+                // Read neighbouring tiles for the existing nine-sample blur.
+                applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,layer.blur(),layer.affectedBounds());
+            }
         }
     }
     return out;

@@ -98,6 +98,37 @@ struct PieceKey {
     bool operator<(const PieceKey& other) const;
 };
 
+namespace detail {
+// Sparse, fixed-size pixel blocks. The optional flat view exists only for
+// compatibility with callers explicitly requesting Layer::raster().
+class TiledRaster {
+public:
+    static constexpr int tileSize=64;
+    TiledRaster(int width,int height);
+    int width() const noexcept{return width_;}
+    int height() const noexcept{return height_;}
+    Pixel at(int x,int y) const noexcept; // Internal valid canvas coordinates.
+    void set(int x,int y,Pixel pixel);
+    void clear() noexcept;
+    const Image& snapshot() const;
+    std::size_t allocatedBytes() const noexcept;
+    std::size_t tileCount() const noexcept{return occupied_;}
+    std::vector<Rect> tileBounds() const;
+private:
+    struct Block {
+        std::array<Pixel,tileSize*tileSize> pixels{};
+        std::size_t nonzero{};
+    };
+    std::size_t index(int x,int y) const noexcept;
+    static std::size_t offset(int x,int y) noexcept;
+    int width_,height_,columns_,rows_;
+    // Shared blocks preserve value semantics via copy-on-write.
+    std::vector<std::shared_ptr<Block>> blocks_;
+    std::size_t occupied_{};
+    mutable std::optional<Image> flat_;
+};
+} // namespace detail
+
 class Layer {
 public:
     Layer(int width, int height, Blend blend);
@@ -119,9 +150,11 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
-    // Materialize an empty raster only on explicit access or first paint.
+    // Full-size compatibility view, allocated only when explicitly requested.
     const Image& raster() const;
+    Pixel pixelAt(int x,int y) const; // Read a pixel without a full-size view.
     std::size_t allocatedRasterBytes() const noexcept;
+    std::size_t allocatedTileCount() const noexcept{return raster_.tileCount();}
     const std::vector<Stroke>& strokes() const noexcept { return history_; }
     std::uint64_t revision() const noexcept {return revision_;}
     Rect affectedBounds() const noexcept {return affected_;}
@@ -130,9 +163,8 @@ private:
     void rebuild();
     void include(const Brush& brush,Point point);
     void changed() noexcept;
-    Image& writableRaster();
-    int width_,height_;
-    mutable std::optional<Image> raster_;
+    friend class Piece;
+    detail::TiledRaster raster_;
     Blend blend_;
     float opacity_{1},blur_{0};
     bool visible_{true};

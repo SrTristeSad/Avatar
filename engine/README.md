@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 7, 0.7.0)
+# Avatar Studio Native — núcleo C++ (etapa 8, 0.8.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -373,28 +373,64 @@ RGBA (não comprimidas). O leitor valida tamanho, IDs e referências antes de
 restaurar o projeto. Arquivos de formato 3 não abrem nas versões 0.4–0.6.
 As versões 1, 2 e TXT Lua continuam sendo aceitas.
 
-Camadas criadas para configurar opacidade, visibilidade ou mesclagem não
-alocam o raster até o primeiro traço ou acesso explícito a raster().
-allocatedRasterBytes() informa a memória bruta dos pixels alocados por camada.
-Para 2000 × 2000, evita cerca de 15,3 MiB por camada jamais pintada; quatro
-camadas vazias deixam de reservar cerca de 61 MiB por peça. Camadas já usadas
-continuam com um raster integral, inclusive após undo. A memória do catálogo,
-histórico e cache não está incluída nesse contador.
+Na etapa 7, camadas vazias passaram a alocar o raster apenas no primeiro
+traço ou acesso explícito. A etapa 8 substitui esse raster integral por
+blocos esparsos; consulte a descrição abaixo.
 
 Limitações: as estampas são traços raster ordenados, não objetos vetoriais
 movíveis após a confirmação. Podem ser desfeitas/refeitas e editadas por
 novos traços. Não há importador ABR, pacotes .bundle ou presets nativos
 do Krita. A implementação de pontas de imagem é própria.
 
+## Raster de pintura esparso (etapa 8)
+
+O raster de cada camada foi substituído por blocos de 64 × 64 pixels RGBA8
+(16 KiB por bloco). Uma camada vazia não reserva pixels. O motor cria
+somente os blocos que recebem pixels não nulos, mantendo a mesma composição
+e arredondamento dos traços da versão 0.7.0. Eraser libera automaticamente
+um bloco quando todos os pixels zeram; undo e cancelamento liberam os blocos
+e reproduzem os traços restantes. Redo restaura os blocos necessários.
+
+O renderizador aplica os blocos existentes diretamente sobre o material
+recolorido, sem construir uma imagem integral da camada. Em camadas sem
+dissolução, ignora inclusive os espaços entre traços distantes. A dissolução
+continua amostrando os vizinhos em coordenadas da tela, inclusive através de
+limites de blocos, e percorre o retângulo afetado expandido.
+
+API:
+- allocatedTileCount(): número de blocos com pixels armazenados.
+- allocatedRasterBytes(): bytes dos pixels dos blocos mais a eventual
+  imagem integral de compatibilidade; não inclui metadados, catálogo ou cache.
+- pixelAt(x,y): leitura pontual sem criar a imagem integral.
+- raster(): acesso legado ao Image completo, materializado apenas se
+  solicitado explicitamente; permanece atualizado após alterações da camada.
+  Evite essa função no caminho de renderização em tempo real.
+
+Para uma camada de 2000 × 2000, números derivados do armazenamento de pixels
+(e verificados no teste de blocos):
+
+| Região pintada | 0.7.0 | 0.8.0 |
+|---|---:|---:|
+| Um bloco | 15,26 MiB | 16 KiB |
+| Dois blocos | 15,26 MiB | 32 KiB |
+| Toda a camada desfeita, sem chamada raster() | 15,26 MiB | 0 KiB |
+
+O ganho depende da área pintada; o armazenamento de uma camada muito cheia
+pode superar ligeiramente o raster antigo por causa dos blocos de borda e
+metadados. Cópias compartilham blocos até que um deles seja alterado
+(copy-on-write). O contador lógico de bytes por camada não desconta
+compartilhamento. Não houve alteração no formato de projeto avatar-native-3;
+os blocos são reconstruídos a partir dos traços armazenados.
+
 ## Próximas migrações
 
-1. Evoluir o raster de pintura para armazenamento por blocos, avaliar
-   componentes adicionais do Krita e aceleração de efeitos.
+1. Otimizar undo/redo incremental, avaliar componentes adicionais do Krita
+   e aceleração de efeitos.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.
 
-Limitações: o raster de pintura ainda é integral por camada usada;
+Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo ainda reproduz os
 traços restantes. Os caches não são um limite da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes

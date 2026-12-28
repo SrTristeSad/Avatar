@@ -201,6 +201,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     const auto r=readRecords(source);
     ProjectLoadReport report;
     CharacterEngine next(projectRoot_,size_);
+    next.cacheBudget_=cacheBudget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
     if(auto format=find("format");format&&*format=="avatar-native-1"){
@@ -241,7 +242,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             if(rec.hasFinish)next.finishes_[key]=normalize(rec.finish);
             if(!rec.weave&&rec.layers.empty())continue;
             checkPainting(rec.cat);
-            auto& l=next.load(rec.mode,rec.cat,rec.ordinal);l.edited=true;
+            auto& l=next.loadEditable(rec.mode,rec.cat,rec.ordinal);
             if(rec.weave)l.piece.setWeave(*rec.weave);
             for(auto& [ch,records]:rec.layers){
                 auto h=split(records.header,',');if(h.size()!=4)throw std::runtime_error("missing layer header");
@@ -304,7 +305,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             if(static_cast<std::size_t>(id)>next.catalog_.list(mode,c).size()){warn(report,"Legacy painted asset missing: "+std::to_string(cat)+"/"+std::to_string(id));continue;}
             Pixel col=ch==1?pixel("B997C6"):pixel("FFF1CC");Blend blend=ch==1?Blend::Multiply:Blend::Screen;float opacity=.75f,blur=.15f;
             if(rec.header){auto h=split(*rec.header,',');if(h.size()!=4)throw std::runtime_error("invalid legacy layer header");col=pixel(h[0]);blend=blendFrom(number<int>(h[1]));opacity=number<float>(h[2]);blur=number<float>(h[3]);}
-            auto& loaded=next.load(mode,c,id);loaded.edited=true;
+            auto& loaded=next.loadEditable(mode,c,id);
             auto& layer=loaded.piece.layer(ch==1?Channel::Shadow:Channel::Light);
             layer.setBlend(blend);layer.setOpacity(opacity);layer.setBlur(blur);
             for(const auto& [n,text]:rec.strokes){

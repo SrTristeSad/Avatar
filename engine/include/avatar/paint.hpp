@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -15,6 +16,13 @@ struct Pixel {
     bool operator==(const Pixel&) const = default;
 };
 
+struct Rect {
+    int x0{},y0{},x1{},y1{}; // Half-open bounds in canvas coordinates.
+    int width() const noexcept {return x1-x0;}
+    int height() const noexcept {return y1-y0;}
+    bool empty() const noexcept {return x0>=x1||y0>=y1;}
+    bool operator==(const Rect&) const = default;
+};
 class Image {
 public:
     Image(int width, int height, Pixel fill = {});
@@ -25,6 +33,7 @@ public:
     const std::vector<Pixel>& pixels() const noexcept { return pixels_; }
     Pixel* data() noexcept { return pixels_.data(); }
     const Pixel* data() const noexcept { return pixels_.data(); }
+    Rect alphaBounds() const noexcept;
 private:
     int width_, height_;
     std::vector<Pixel> pixels_;
@@ -60,9 +69,9 @@ public:
     void setBlur(float value);
     float blur() const noexcept {return blur_;}
     float opacity() const noexcept { return opacity_; }
-    void setBlend(Blend value) noexcept { blend_ = value; }
+    void setBlend(Blend value) noexcept;
     Blend blend() const noexcept { return blend_; }
-    void setVisible(bool value) noexcept { visible_ = value; }
+    void setVisible(bool value) noexcept;
     bool visible() const noexcept { return visible_; }
 
     // Each call is one undoable stroke. Source pixels stay untouched.
@@ -76,15 +85,22 @@ public:
     bool redo();
     const Image& raster() const noexcept { return raster_; }
     const std::vector<Stroke>& strokes() const noexcept { return history_; }
+    std::uint64_t revision() const noexcept {return revision_;}
+    Rect affectedBounds() const noexcept {return affected_;}
 
 private:
     void rebuild();
+    void include(const Brush& brush,Point point);
+    void changed() noexcept;
     Image raster_;
     Blend blend_;
     float opacity_{1},blur_{0};
     bool visible_{true};
     std::vector<Stroke> history_, redo_;
     std::optional<Stroke> active_;
+    Rect affected_;
+    std::size_t committedPoints_{};
+    std::uint64_t revision_{};
 };
 
 struct Weave {
@@ -101,16 +117,22 @@ public:
     const Layer& layer(Channel channel) const;
     const std::map<Channel,Layer>& layers() const noexcept {return layers_;}
     void setWeave(Weave settings);
-    void clearWeave() noexcept { weave_.reset(); }
+    void clearWeave() noexcept;
     const std::optional<Weave>& weave() const noexcept { return weave_; }
     Image render() const;
     Image renderOn(const Image& recolored) const;
+    Image renderRegion(const Image& recolored,int x,int y) const;
+    Rect sourceBounds() const noexcept {return sourceBounds_;}
+    void setEditableMask(std::vector<std::uint8_t> mask);
+    std::array<std::uint64_t,6> renderStamp() const noexcept;
 private:
     Image source_;
     // Optional material coverage, 0 = protected, 255 = editable.
     std::vector<std::uint8_t> editableMask_;
     std::map<Channel, Layer> layers_;
     std::optional<Weave> weave_;
+    Rect sourceBounds_;
+    std::uint64_t sourceRevision_{},weaveRevision_{};
 };
 
 class PaintEngine {
@@ -124,6 +146,8 @@ private:
 
 // Composite a rendered piece over a transparent or opaque avatar canvas.
 void compositeOver(Image& destination, const Image& source);
+void compositeOverAt(Image& destination,const Image& source,int x,int y);
+void compositeOverBounds(Image& destination,const Image& source,Rect bounds);
 
 // Generate an editable, repeatable weave texture for a piece.
 Image weaveTexture(int width, int height, Pixel color, float spacing, float intensity);

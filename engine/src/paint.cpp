@@ -2,6 +2,7 @@
 #include "blend.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -12,6 +13,18 @@ namespace avatar {
 namespace {
 constexpr int maxDimension = 8192;
 constexpr std::size_t maxStrokes = 600, maxPoints = 12000;
+std::uint64_t revision() noexcept {
+    static std::atomic<std::uint64_t> clock{1};
+    return clock.fetch_add(1,std::memory_order_relaxed);
+}
+Rect unite(Rect a,Rect b){
+    if(a.empty())return b;
+    if(b.empty())return a;
+    return {std::min(a.x0,b.x0),std::min(a.y0,b.y0),std::max(a.x1,b.x1),std::max(a.y1,b.y1)};
+}
+Rect intersect(Rect a,Rect b){
+    return {std::max(a.x0,b.x0),std::max(a.y0,b.y0),std::min(a.x1,b.x1),std::min(a.y1,b.y1)};
+}
 
 float unit(float n) {
     if (!std::isfinite(n)) throw std::invalid_argument("non-finite painting value");
@@ -38,6 +51,9 @@ float blendChannel(float src, float dst, Blend mode) {
     throw std::invalid_argument("unknown blend mode");
 }
 Pixel over(Pixel dst, Pixel src, float coverage) {
+    if(!src.a||coverage==0)return dst.a?dst:Pixel{};
+    if(src.a==255&&coverage==1)return src;
+    if(!dst.a&&coverage==1)return src;
     const float sa = f(src.a) * coverage, da = f(dst.a);
     const float a = sa + da * (1 - sa);
     if (a == 0) return {};
@@ -121,17 +137,32 @@ Pixel blurred(const Image& image,int x,int y,int dx,int dy){
     }
     return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a/16.f)}:Pixel{};
 }
-void apply(Image& image,const Image& overlay,Blend mode,float opacity,const std::vector<std::uint8_t>& mask,float blur=0) {
-    sameSize(image,overlay);
-    validateMask(image,mask);
+// The destination is a crop; overlay and mask retain original canvas coordinates.
+void applyRegion(Image& image,int ox,int oy,const Image& overlay,Blend mode,float opacity,
+                 const std::vector<std::uint8_t>& mask,float blur,Rect affected) {
     opacity=unit(opacity);
-    const int dx=static_cast<int>(std::lround(blur*.018f*image.width())),dy=static_cast<int>(std::lround(blur*.018f*image.height()));
-    for(int y=0;y<image.height();++y) for(int x=0;x<image.width();++x) {
-        auto i=static_cast<std::size_t>(y)*image.width()+x;
-        auto& p=image.at(x,y);
+    const int dx=static_cast<int>(std::lround(blur*.018f*overlay.width())),dy=static_cast<int>(std::lround(blur*.018f*overlay.height()));
+    if(affected.empty())return;
+    Rect region=intersect({ox,oy,ox+image.width(),oy+image.height()},
+                          {affected.x0-dx,affected.y0-dy,affected.x1+dx,affected.y1+dy});
+    if(region.empty())return;
+    for(int y=region.y0;y<region.y1;++y)for(int x=region.x0;x<region.x1;++x){
+        auto i=static_cast<std::size_t>(y)*overlay.width()+x;
+        auto& p=image.data()[static_cast<std::size_t>(y-oy)*image.width()+x-ox];
         if(!p.a||(!mask.empty()&&!mask[i]))continue;
-        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.at(x,y),opacity*(mask.empty()?1.0f:f(mask[i])),mode);
+        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.data()[i],
+                  opacity*(mask.empty()?1.f:f(mask[i])),mode);
     }
+}
+void apply(Image& image,const Image& overlay,Blend mode,float opacity,
+           const std::vector<std::uint8_t>& mask,float blur=0) {
+    sameSize(image,overlay);validateMask(image,mask);
+    applyRegion(image,0,0,overlay,mode,opacity,mask,blur,{0,0,image.width(),image.height()});
+}
+Pixel weavePixel(int x,int y,Pixel color,float spacing,float intensity){
+    float a=std::fmod(x/spacing,2.f),b=std::fmod(y/spacing,2.f);
+    float v=.20f+.80f*std::abs((a<1?0:1)-(b<1?0:1));
+    return {color.r,color.g,color.b,byte(f(color.a)*intensity*v)};
 }
 } // namespace
 
@@ -144,58 +175,85 @@ const Pixel& Image::at(int x,int y) const {
     if(x<0||y<0||x>=width_||y>=height_) throw std::out_of_range("pixel outside image");
     return pixels_[static_cast<std::size_t>(y)*width_+x];
 }
+Rect Image::alphaBounds() const noexcept {
+    Rect bounds{width_,height_,0,0};
+    for(int y=0;y<height_;++y)for(int x=0;x<width_;++x)if(pixels_[static_cast<std::size_t>(y)*width_+x].a){
+        bounds.x0=std::min(bounds.x0,x);bounds.y0=std::min(bounds.y0,y);
+        bounds.x1=std::max(bounds.x1,x+1);bounds.y1=std::max(bounds.y1,y+1);
+    }
+    return bounds.empty()?Rect{}:bounds;
+}
 bool PieceKey::operator<(const PieceKey& o) const {return std::tie(catalog,category,id)<std::tie(o.catalog,o.category,o.id);}
-Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){}
-void Layer::setOpacity(float value){opacity_=unit(value);}
-void Layer::setBlur(float value){blur_=unit(value);}
+Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){changed();}
+void Layer::changed() noexcept{revision_=avatar::revision();}
+void Layer::setOpacity(float value){value=unit(value);if(opacity_!=value){opacity_=value;changed();}}
+void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;changed();}}
+void Layer::setBlend(Blend value) noexcept{if(blend_!=value){blend_=value;changed();}}
+void Layer::setVisible(bool value) noexcept{if(visible_!=value){visible_=value;changed();}}
+void Layer::include(const Brush& brush,Point p){
+    const float radius=std::max(.5f,brush.size*.5f)+2;
+    Rect region{std::max(0,static_cast<int>(std::floor(p.x-radius))),std::max(0,static_cast<int>(std::floor(p.y-radius))),
+                std::min(raster_.width(),static_cast<int>(std::ceil(p.x+radius+1))),
+                std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
+    affected_=unite(affected_,region);
+}
 void Layer::beginStroke(Brush brush,Point point){
     if(active_)throw std::logic_error("stroke already active");
     Stroke s{brush,{point}};validate(s,raster_);
-    std::size_t n=1;for(const auto& old:history_)n+=old.points.size();
+    std::size_t n=committedPoints_+1;
     if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
-    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());
+    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
 }
 void Layer::appendPoint(Point point){
     if(!active_)throw std::logic_error("no active stroke");
     Stroke next{active_->brush,{point}};validate(next,raster_);
-    std::size_t n=active_->points.size()+1;
-    for(const auto& old:history_)n+=old.points.size();
+    std::size_t n=committedPoints_+active_->points.size()+1;
     if(n>maxPoints)throw std::length_error("layer painting history full");
     Point prev=active_->points.back();active_->points.push_back(next.points.front());
-    segment(raster_,active_->brush,prev,active_->points.back());
+    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
 }
 void Layer::endStroke(){
     if(!active_)throw std::logic_error("no active stroke");
-    history_.push_back(std::move(*active_));active_.reset();redo_.clear();
+    history_.push_back(std::move(*active_));committedPoints_+=history_.back().points.size();active_.reset();redo_.clear();
 }
 void Layer::cancelStroke(){if(active_){active_.reset();rebuild();}}
 
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
     validate(s,raster_);
-    std::size_t points=s.points.size();
-    for(const auto& old:history_) points+=old.points.size();
+    std::size_t points=s.points.size()+committedPoints_;
     if(history_.size()>=maxStrokes||points>maxPoints) throw std::length_error("layer painting history full");
     history_.push_back(std::move(s));
     redo_.clear();
+    committedPoints_=points;
     rasterize(raster_,history_.back());
+    for(auto p:history_.back().points)include(history_.back().brush,p);
+    changed();
 }
 void Layer::rebuild() {
-    raster_=Image(raster_.width(),raster_.height());
-    for(const auto& s:history_) rasterize(raster_,s);
+    for(int y=affected_.y0;y<affected_.y1;++y)
+        std::fill(raster_.data()+static_cast<std::size_t>(y)*raster_.width()+affected_.x0,
+                  raster_.data()+static_cast<std::size_t>(y)*raster_.width()+affected_.x1,Pixel{});
+    affected_={};
+    for(const auto& s:history_){rasterize(raster_,s);for(auto p:s.points)include(s.brush,p);}
+    changed();
 }
 bool Layer::undo(){
     if(active_)throw std::logic_error("stroke active");
     if(history_.empty()) return false;
-    redo_.push_back(std::move(history_.back())); history_.pop_back(); rebuild(); return true;
+    committedPoints_-=history_.back().points.size();redo_.push_back(std::move(history_.back())); history_.pop_back(); rebuild(); return true;
 }
 bool Layer::redo(){
     if(active_)throw std::logic_error("stroke active");
     if(redo_.empty()) return false;
-    history_.push_back(std::move(redo_.back())); redo_.pop_back(); rasterize(raster_,history_.back()); return true;
+    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
 }
 Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(source)),editableMask_(std::move(mask)){
     validateMask(source_,editableMask_);
+    sourceBounds_=source_.alphaBounds();sourceRevision_=avatar::revision();
+}
+void Piece::setEditableMask(std::vector<std::uint8_t> mask){
+    validateMask(source_,mask);editableMask_=std::move(mask);weaveRevision_=avatar::revision();
 }
 Layer& Piece::layer(Channel ch) {
     Blend b=Blend::Normal;
@@ -209,21 +267,38 @@ void Piece::setWeave(Weave settings) {
         throw std::invalid_argument("invalid texture spacing");
     settings.intensity=unit(settings.intensity);
     settings.opacity=unit(settings.opacity);
-    weave_=settings;
+    weave_=settings;weaveRevision_=avatar::revision();
+}
+void Piece::clearWeave() noexcept{if(weave_){weave_.reset();weaveRevision_=avatar::revision();}}
+std::array<std::uint64_t,6> Piece::renderStamp() const noexcept{
+    std::array<std::uint64_t,6> stamp{sourceRevision_,weaveRevision_};
+    for(const auto& [channel,layer]:layers_){auto i=static_cast<int>(channel);if(i>=0&&i<4)stamp[i+2]=layer.revision();}
+    return stamp;
 }
 Image Piece::render() const { return renderOn(source_); }
 Image Piece::renderOn(const Image& recolored) const{
-    sameSize(source_,recolored);
+    sameSize(source_,recolored);return renderRegion(recolored,0,0);
+}
+Image Piece::renderRegion(const Image& recolored,int ox,int oy) const{
+    if(ox<0||oy<0||ox>source_.width()-recolored.width()||oy>source_.height()-recolored.height())
+        throw std::out_of_range("invalid piece crop");
     Image out=recolored;
-    // Drawing first; texture and finish channels affect the design too.
     for(Channel ch:{Channel::Drawing,Channel::Texture,Channel::Shadow,Channel::Light}) {
-        if(ch==Channel::Texture && weave_ && weave_->opacity>0 && weave_->intensity>0) {
-            auto texture=weaveTexture(source_.width(),source_.height(),weave_->color,weave_->spacing,weave_->intensity);
-            apply(out,texture,weave_->blend,weave_->opacity,editableMask_);
+        if(ch==Channel::Texture&&weave_&&weave_->opacity>0&&weave_->intensity>0){
+            auto w=*weave_;
+            for(int y=0;y<out.height();++y)for(int x=0;x<out.width();++x){
+                auto& p=out.data()[static_cast<std::size_t>(y)*out.width()+x];
+                auto i=static_cast<std::size_t>(oy+y)*source_.width()+ox+x;
+                if(!p.a||(!editableMask_.empty()&&!editableMask_[i]))continue;
+                p=clipped(p,weavePixel(ox+x,oy+y,w.color,w.spacing,w.intensity),
+                          w.opacity*(editableMask_.empty()?1.f:f(editableMask_[i])),w.blend);
+            }
         }
         auto it=layers_.find(ch);
-        if(it!=layers_.end() && it->second.visible() && it->second.opacity()>0 && (!it->second.strokes().empty()||it->second.strokeActive()))
-            apply(out,it->second.raster(),it->second.blend(),it->second.opacity(),editableMask_,it->second.blur());
+        if(it!=layers_.end()&&it->second.visible()&&it->second.opacity()>0&&(!it->second.strokes().empty()||it->second.strokeActive())){
+            sameSize(source_,it->second.raster());
+            applyRegion(out,ox,oy,it->second.raster(),it->second.blend(),it->second.opacity(),editableMask_,it->second.blur(),it->second.affectedBounds());
+        }
     }
     return out;
 }
@@ -235,18 +310,28 @@ Piece& PaintEngine::addPiece(PieceKey key,Image source,std::vector<std::uint8_t>
 }
 Piece& PaintEngine::piece(const PieceKey& key){return pieces_.at(key);}
 const Piece& PaintEngine::piece(const PieceKey& key)const{return pieces_.at(key);}
-void compositeOver(Image& dst,const Image& src){
+void compositeOverAt(Image& dst,const Image& src,int ox,int oy){
+    if(ox<0||oy<0||ox>dst.width()-src.width()||oy>dst.height()-src.height())throw std::out_of_range("invalid composite offset");
+    for(int y=0;y<src.height();++y)for(int x=0;x<src.width();++x){
+        auto& p=dst.data()[static_cast<std::size_t>(y+oy)*dst.width()+x+ox];
+        p=over(p,src.data()[static_cast<std::size_t>(y)*src.width()+x],1);
+    }
+}
+void compositeOver(Image& dst,const Image& src){sameSize(dst,src);compositeOverAt(dst,src,0,0);}
+void compositeOverBounds(Image& dst,const Image& src,Rect bounds){
     sameSize(dst,src);
-    for(int y=0;y<dst.height();++y) for(int x=0;x<dst.width();++x) dst.at(x,y)=over(dst.at(x,y),src.at(x,y),1);
+    if(bounds.x0<0||bounds.y0<0||bounds.x1>src.width()||bounds.y1>src.height())throw std::out_of_range("invalid composite bounds");
+    for(int y=bounds.y0;y<bounds.y1;++y)for(int x=bounds.x0;x<bounds.x1;++x){
+        auto i=static_cast<std::size_t>(y)*src.width()+x;
+        dst.data()[i]=over(dst.data()[i],src.data()[i],1);
+    }
 }
 Image weaveTexture(int w,int h,Pixel color,float spacing,float intensity) {
     if(!std::isfinite(spacing)||spacing<1||spacing>maxDimension) throw std::invalid_argument("invalid texture spacing");
     intensity=unit(intensity);
     Image out(w,h);
     for(int y=0;y<h;++y) for(int x=0;x<w;++x) {
-        float a=std::fmod(x/spacing,2.0f), b=std::fmod(y/spacing,2.0f);
-        float v=0.20f+0.80f*std::abs((a<1?0:1)-(b<1?0:1));
-        out.at(x,y)={color.r,color.g,color.b,byte(f(color.a)*intensity*v)};
+        out.at(x,y)=weavePixel(x,y,color,spacing,intensity);
     }
     return out;
 }

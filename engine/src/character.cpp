@@ -119,8 +119,16 @@ CharacterEngine::Loaded& CharacterEngine::load(Mode mode,Category category,int n
     auto original=loadPng(asset.path);
     if(original.width()!=size_||original.height()!=size_)
         throw std::runtime_error("asset must match the avatar canvas dimensions");
-    auto material=recolor(original,mode,category,n,states_[index(mode)].palette);
-    return loaded_.emplace(std::move(key),Loaded{Piece(std::move(original),std::move(material.editableMask)),false}).first->second;
+    return loaded_.emplace(std::move(key),Loaded{Piece(std::move(original)),false}).first->second;
+}
+CharacterEngine::Loaded& CharacterEngine::loadEditable(Mode mode,Category category,int n){
+    auto& loaded=load(mode,category,n);
+    if(!loaded.edited){
+        auto material=recolor(loaded.piece.source(),mode,category,n,states_[index(mode)].palette);
+        loaded.piece.setEditableMask(std::move(material.editableMask));
+        loaded.edited=true;
+    }
+    return loaded;
 }
 Piece& CharacterEngine::edit(Category category){
     switch(category){
@@ -128,52 +136,7 @@ Piece& CharacterEngine::edit(Category category){
             throw std::invalid_argument("category does not support material painting");
         default:break;
     }
-    auto& p=load(category);
-    p.edited=true;
-    return p.piece;
-}
-Image CharacterEngine::render(){
-    auto bg=state().palette.background;
-    bg.a=255;
-    Image result(size_,size_,state().backgroundOn?bg:Pixel{});
-    auto draw=[&](Category c){
-        int n=selected(c);
-        if(!n)return;
-        const auto& loaded=load(c);
-        const auto& piece=loaded.piece;
-        if(state().rawPreview){compositeOver(result,piece.source());return;}
-        VisualContext visual;
-        visual.eyes=state().eyes;visual.effects=state().effects;visual.effectsEnabled=state().effectsEnabled;
-        if(c==Category::Body)visual.finish.textureAmount=.35f;
-        auto it=finishes_.find(Key{mode_,c,catalog_.at(mode_,c,n).filename});
-        if(it!=finishes_.end())visual.finish=it->second;
-        if(visual.effectsEnabled&&visual.effects.castStrength>0){
-            auto image=[&](Category cat)->const Image*{return selected(cat)?&load(cat).piece.source():nullptr;};
-            if(c==Category::Body||c==Category::Outfit||c==Category::Upper||c==Category::Lower)
-                visual.hairCaster=selected(Category::CompleteHair)?image(Category::CompleteHair):image(Category::FrontHair);
-            if(c==Category::Body){
-                visual.garmentCaster=selected(Category::Outfit)?image(Category::Outfit):image(Category::Lower);
-            }
-            if(c==Category::Body||c==Category::Lower)visual.upperCaster=image(Category::Upper);
-        }
-        auto material=recolor(piece.source(),mode_,c,n,state().palette,&visual);
-        if(state().effectsEnabled&&loaded.edited) {
-            auto rendered=piece.renderOn(material.image);
-            compositeOver(result,rendered);
-        }else compositeOver(result,material.image);
-    };
-    // Match the original Lua body-first authoring order exactly.
-    for(auto c:{Category::Body,Category::BackHair,Category::Socks,Category::Lower,
-               Category::Upper,Category::Outfit,Category::Shoes})draw(c);
-    if(state().effectsEnabled&&!state().rawPreview&&selected(Category::Body)&&state().effects.freckles>0)
-        applyFreckles(result,mode_,state().palette,state().effects);
-    for(auto c:{Category::Eyes,Category::Mouth,Category::Nose})draw(c);
-    if(!state().browsInFront)draw(Category::Brows);
-    draw(Category::FrontHair);
-    draw(Category::CompleteHair);
-    if(state().browsInFront)draw(Category::Brows);
-    draw(Category::Accessory);
-    return result;
+    return loadEditable(mode_,category,selected(category)).piece;
 }
 void CharacterEngine::exportPng(const std::filesystem::path& path){savePng(path,render());}
 }

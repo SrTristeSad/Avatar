@@ -34,6 +34,7 @@ private:
 
 struct ThreeColors {
     Pixel primary{187,162,216,255}, secondary{245,198,211,255}, third{237,225,201,255};
+    bool operator==(const ThreeColors&) const = default;
 };
 struct Palette {
     Pixel skin{242,198,168,255},hair{155,98,72,255},iris{96,154,176,255},
@@ -43,11 +44,13 @@ struct Palette {
     Pixel irisRight{182,129,212,255},lineColor{53,35,51,255},shadowColor{176,160,198,255},blushColor{217,95,120,255};
     ThreeColors outfit,upper,lower,shoe{{194,177,215,255},{245,198,211,255},{237,225,201,255}};
     bool linkBrows{true};
+    bool operator==(const Palette&) const = default;
 };
 struct EyeSettings {
     int style{2},rightStyle{2}; // IDs 0–38, including legacy ID 7.
     float pupil{.48f},shine{.85f};
     bool heterochromia{false};
+    bool operator==(const EyeSettings&) const = default;
 };
 struct Effects {
     float strength{0},cel{0},gloss{0},warmth{0},castStrength{0};
@@ -58,11 +61,13 @@ struct Effects {
     bool lineEyes{false},lineMouth{false};
     int freckles{0},seed{42};
     float freckleOpacity{.55f},freckleSize{1};
+    bool operator==(const Effects&) const = default;
 };
 struct Finish {
     int textureStyle{0};
     float textureAmount{.45f},textureScale{1.5f};
     float shadow{1},rim{1},line{1};
+    bool operator==(const Finish&) const = default;
 };
 struct VisualContext {
     EyeSettings eyes;
@@ -80,6 +85,7 @@ struct CharacterState {
     EyeSettings eyes;
     Effects effects;
     bool backgroundOn{false},browsInFront{true},rawPreview{false},effectsEnabled{true};
+    bool operator==(const CharacterState&) const = default;
 };
 struct MaterialImage {
     Image image;
@@ -89,6 +95,8 @@ struct MaterialImage {
 // Without visual context this performs palette classification only.
 MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal,const Palette& palette,
                       const VisualContext* visual=nullptr);
+Image recolorRegion(const Image& source,Rect region,Mode mode,Category category,int ordinal,
+                    const Palette& palette,const VisualContext* visual=nullptr);
 Image irisPreview(Pixel base,int style,float pupil=.48f,float shine=.85f,int size=128);
 void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings);
 
@@ -97,6 +105,10 @@ struct ProjectLoadReport {
     std::vector<std::string> warnings;
 };
 struct PaletteDraw {std::string theme;int skinGroup{};};
+struct RenderStats {
+    std::uint64_t frames{},frameHits{},materialHits{},materialMisses{},paintHits{},paintMisses{},evictions{};
+    std::size_t cachedPieceBytes{},cachedFrameBytes{};
+};
 class CharacterEngine {
 public:
     explicit CharacterEngine(const std::filesystem::path& projectRoot,int canvasSize=2000);
@@ -118,6 +130,12 @@ public:
     // switching pieces/modes; references remain valid for edited pieces.
     Piece& edit(Category category);
     Image render();
+    // Bounds the cached piece images; one complete preview frame is separate.
+    // Set zero to disable both piece and final frame caches.
+    void setRenderCacheBudget(std::size_t bytes);
+    void clearRenderCache() noexcept;
+    RenderStats renderStats() const noexcept;
+    void resetRenderStats() noexcept;
     void exportPng(const std::filesystem::path& destination);
     void seedRandom(std::uint32_t seed);
     PaletteDraw randomize();
@@ -142,9 +160,44 @@ private:
     CharacterState& current();
     Loaded& load(Category category);
     Loaded& load(Mode mode,Category category,int ordinal);
+    Loaded& loadEditable(Mode mode,Category category,int ordinal);
     struct ShuffleBag {std::vector<int> remaining;int last{-1},theme{-1};};
     std::array<ShuffleBag,2> bags_;
     std::mt19937 rng_{std::random_device{}()};
     void prune();
+    struct MaterialSignature {
+        Mode mode{};
+        int ordinal{};
+        std::uint64_t sourceRevision{};
+        Palette palette;
+        EyeSettings eyes;
+        Effects effects;
+        Finish finish;
+        bool enabled{};
+        std::array<std::uint64_t,3> casters{};
+        bool operator==(const MaterialSignature&) const = default;
+    };
+    struct CachedPiece {
+        MaterialSignature signature;
+        Rect bounds;
+        std::optional<Image> material,painted;
+        std::array<std::uint64_t,6> paintStamp{};
+        std::uint64_t lastUsed{};
+    };
+    struct FrameSignature {
+        Mode mode{};
+        CharacterState state;
+        std::array<Finish,categoryCount> finishes{};
+        std::array<std::array<std::uint64_t,6>,categoryCount> stamps{};
+        bool operator==(const FrameSignature&) const=default;
+    };
+    struct CachedFrame {FrameSignature signature;Image image;};
+    std::array<std::optional<CachedPiece>,categoryCount> renderCache_;
+    std::optional<CachedFrame> frameCache_;
+    std::size_t cacheBudget_{64u*1024u*1024u};
+    std::uint64_t cacheClock_{};
+    RenderStats renderStats_;
+    std::size_t pieceCacheBytes() const noexcept;
+    void trimCache();
 };
 }

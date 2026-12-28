@@ -23,7 +23,8 @@ void candidate(V c,V key,V target,V ink,float& best,V& q,float& material){
     best=err;q=mix(ink,target,w);material=w;
 }
 }
-MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext){
+static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext,bool mask){
+    if(region.empty()||region.x0<0||region.y0<0||region.x1>input.width()||region.y1>input.height())throw std::out_of_range("invalid recolor region");
     const bool full=mode==Mode::WholeBody;
     const bool hair=isHair(cat),cloth=isCloth(cat),foot=isFoot(cat),accessory=cat==Category::Accessory;
     const bool fold=full&&cat==Category::Lower&&ordinal<=2;
@@ -36,16 +37,17 @@ MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,cons
     V third=from(accessory?p.accessory:colors.third);
     V ink=full?(hair?rgb(97,67,106):V{0,0,0}):
                     hair?rgb(95,67,107):cloth?rgb(99,29,46):rgb(46,0,6);
-    MaterialImage out{input,std::vector<std::uint8_t>(input.pixels().size())};
+    MaterialImage out{Image(region.width(),region.height()),mask?std::vector<std::uint8_t>(static_cast<std::size_t>(region.width())*region.height()):std::vector<std::uint8_t>{}};
     std::optional<Prepared> visual;
     if(visualContext)visual=prepare(mode,cat,input,*visualContext);
-    for(std::size_t i=0;i<input.pixels().size();++i){
-        auto pixel=input.pixels()[i];
+    for(int y=region.y0;y<region.y1;++y)for(int x=region.x0;x<region.x1;++x){
+        const auto i=static_cast<std::size_t>(y-region.y0)*region.width()+x-region.x0;
+        auto pixel=input.data()[static_cast<std::size_t>(y)*input.width()+x];
+        out.image.data()[i]=pixel;
         if(!pixel.a)continue;
         V c=from(pixel),q=c;
         vec2 uv;
-        if(visual)uv={(static_cast<float>(i%input.width())+.5f)/input.width(),
-                      (static_cast<float>(i/input.width())+.5f)/input.height()};
+        if(visual)uv={(static_cast<float>(x)+.5f)/input.width(),(static_cast<float>(y)+.5f)/input.height()};
         float material=0,best=1;
         if(full&&cloth){
             bool red=c.r>.10f&&c.g<c.r*.16f&&c.b<c.r*.16f;
@@ -107,8 +109,14 @@ MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,cons
             q=mix(q,c,1-smooth(.005f,.025f,d));
         }
         out.image.data()[i]=to(q,pixel.a);
-        out.editableMask[i]=byte(smooth(.10f,.85f,material));
+        if(mask)out.editableMask[i]=byte(smooth(.10f,.85f,material));
     }
     return out;
+}
+MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts){
+    return recolorInternal(input,{0,0,input.width(),input.height()},mode,cat,ordinal,p,opts,true);
+}
+Image recolorRegion(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts){
+    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false).image;
 }
 }

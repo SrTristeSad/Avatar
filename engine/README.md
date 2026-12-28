@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 4, 0.4.0)
+# Avatar Studio Native — núcleo C++ (etapa 5, 0.5.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -250,16 +250,67 @@ o catálogo deve manter a mesma ordem para equivalência. O pincel e a máscara
 antiga de 1024 px são reprocessados pelo rasterizador C++ em resolução nativa:
 o resultado é editável, mas não necessariamente idêntico pixel a pixel.
 
+## Otimização de renderização (etapa 5)
+
+O renderizador CPU usa o retângulo alfa de cada peça para recolorir e
+compor apenas a área ocupada. Coordenadas UV, sombras projetadas e as
+máscaras de material ainda se referem ao PNG de tamanho original.
+As máscaras de pintura só são criadas quando uma peça começa a ser editada.
+
+Cache em três níveis:
+
+- Material recolorido/efeitos automáticos por peça, com dependências de sua
+  paleta, olhos, acabamento e silhuetas que projetam sombras. Trocar a
+  cor de uma roupa não recalcula o rosto ou cabelo.
+- Pintura aplicada sobre o material, invalidada por revisões de traços,
+  undo, redo, opacidade, visibilidade, mesclagem, dissolução ou textura.
+  A pintura recalcula somente a região afetada de cada camada.
+- Quadro final reutilizado quando seleção, configurações e revisões
+  não mudaram.
+
+O cache de peças recortadas usa LRU e tem limite padrão de 64 MiB,
+configurável por setRenderCacheBudget(bytes). O cache final usa
+adicionalmente um quadro RGBA8 (cerca de 15,3 MiB para 2000 × 2000).
+Definir o limite como zero desativa ambos os caches; clearRenderCache()
+limpa sem alterar projeto. renderStats() expõe hits, misses, evicções
+e os bytes retidos pelos caches, sem incluir originais nem rasters de
+pintura. Referências mutáveis à paleta e aos efeitos são comparadas
+por valor, sem depender de o chamador emitir notificações.
+
+### Teste de desempenho
+
+avatar_benchmark cria um catálogo **sintético** de sete PNGs 2000 × 2000
+em uma pasta temporária, testa renderização fria, quadro idêntico,
+recoloração de uma roupa e pincel em tempo real. Exemplo de execução:
+./build/avatar_benchmark (Linux) ou .\build\Release\avatar_benchmark.exe (Windows).
+
+Medições nesta máquina Linux, GCC 14, -O2 (quatro quadros por cenário,
+exceto renderização fria):
+
+| Cenário | 0.4.0 | 0.5.0 |
+|---|---:|---:|
+| Frio | 2005 ms | 1108 ms |
+| Sem alteração | 1265 ms | 1,45 ms |
+| Alteração de uma cor da roupa | 1275 ms | 219 ms |
+| Pincel ativo | 1283 ms | 21 ms |
+
+Os valores são ilustrativos, não garantias de desempenho em outras máquinas
+ou com o acervo privado. A renderização CPU de mudanças na paleta ainda pode
+ser lenta. O teste de cache verifica equivalência do resultado com/sem
+cache, recortes, invalidadores, efeitos, troca de catálogo e limite de memória.
+
 ## Próximas migrações
 
-1. Melhorar desempenho do renderer com cache e pincéis adicionais,
-   e avaliar a integração seletiva de componentes do Krita.
+1. Expandir pontas e presets do pincel e avaliar a integração seletiva
+   de componentes adicionais do Krita; investigar renderização acelerada
+   para atualizações contínuas de efeitos.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.
 
-Limitações: renderização CPU ainda sem cache de efeitos por quadro, raster
-integral por camada usada e replay integral no undo. O projeto usa testes
-sintéticos; a equivalência visual dos shaders e traços com as artes privadas
-e o desempenho no Windows precisam de validação. O build CMake/MSVC ainda
-não foi executado neste ambiente.
+Limitações: o raster de pintura ainda é integral por camada usada;
+originais de peças editadas ficam residentes e o undo ainda reproduz os
+traços restantes. Os caches não são um limite da memória total do processo.
+O projeto usa testes sintéticos; a equivalência dos shaders com as artes
+privadas e o desempenho no Windows precisam de validação. O motor completo
+de pincéis do Krita e o build CMake/MSVC ainda não foram integrados/testados.

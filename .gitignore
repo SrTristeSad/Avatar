@@ -10,3 +10,7 @@
 *.psd
 *.zip
 *.love
+
+/build/
+/avatar_paint_test
+/avatar_paint_test.exe

@@ -1,6 +1,7 @@
 #include "avatar/editor.hpp"
 #include "avatar/png.hpp"
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -18,7 +19,27 @@ int main(){
         auto dir=t.path/"assets"/modeDirectory(m)/categoryDirectory(c);fs::create_directories(dir);
         savePng(dir/"01.png",Image(size,size,c==Category::Outfit?Pixel{255,255,0,255}:c==Category::Eyes?Pixel{0,255,255,255}:Pixel{255,255,255,255}));
     }
+    CanvasViewport camera;camera.setArea(900,600);
+    auto initial=camera.artwork();CHECK(initial.width()==564&&camera.zoom()==1);
+    int anchorX=initial.x0+141,anchorY=initial.y0+282;
+    camera.zoomAt(anchorX,anchorY,2);auto zoomed=camera.artwork();
+    CHECK(zoomed.width()==1128&&camera.zoom()==2);
+    CHECK(std::abs((anchorX-zoomed.x0)/double(zoomed.width())-.25)<.002);
+    CHECK(std::abs((anchorY-zoomed.y0)/double(zoomed.height())-.5)<.002);
+    camera.panBy(51,-20);CHECK(camera.artwork().x0==zoomed.x0+51&&camera.artwork().y0==zoomed.y0-20);
+    camera.panBy(100000,100000);CHECK(camera.artwork().x0<=900-24&&camera.artwork().y0<=600-24);
+    camera.zoomAt(450,300,100);CHECK(camera.zoom()==8);
+    camera.reset();CHECK(camera.artwork()==initial);
+    Image margin(100,100);
+    for(int y=25;y<75;++y)for(int x=35;x<65;++x)margin.at(x,y)={255,0,0,255};
+    margin.at(50,50)={0,255,0,0};
+    auto thumb=makeThumbnail(margin,64);auto tb=thumb.alphaBounds();
+    CHECK(tb.height()==56&&tb.width()<tb.height());
+    for(auto p:thumb.pixels())CHECK(p.g==0);
+    CHECK(makeThumbnail(Image(20,20),32).alphaBounds().empty());
     EditorSession e(t.path,size);CHECK(!e.dirty()&&e.canPaint()&&e.colorCount()==3);
+    auto firstThumb=e.assetThumbnail(1);CHECK(firstThumb.width()==80&&e.thumbnailCacheEntries()==1);
+    CHECK(e.assetThumbnail(1).pixels()==firstThumb.pixels()&&e.thumbnailCacheEntries()==1);
     e.setColor(0,{21,80,160,255});CHECK(e.engine().state().palette.outfit.primary==e.color(0)&&e.dirty());
     e.setCategory(Category::Eyes);CHECK(!e.canPaint()&&e.colorCount()==2);
     e.setColor(1,{90,70,230,255});CHECK(e.engine().state().eyes.heterochromia);
@@ -32,13 +53,14 @@ int main(){
     CHECK(stroke.points[1].x==128&&stroke.points[1].y==0);
     auto frame=e.engine().render();CHECK(e.undo()&&e.redo());CHECK(e.engine().render().pixels()==frame.pixels());
     e.beginStroke(view,100,100);e.setChannel(Channel::Light);CHECK(!e.strokeActive());
+    CHECK(e.layerBlend()==Blend::Screen);e.setLayerBlend(Blend::Add);CHECK(e.layerBlend()==Blend::Add);
     CHECK(e.layerOpacity()==1);e.setLayerOpacity(.3f);CHECK(e.layerOpacity()==.3f);
     auto png=t.path/"stamp.png";savePng(png,Image(8,8,{210,10,70,255}));e.stampImage(png);
     CHECK(e.brush().tip==BrushTip::ImageColor);CHECK(e.beginStroke(view,120,120));e.endStroke();
     auto path=t.path/"project.avatar";e.save(path);CHECK(!e.dirty());
     auto saved=e.engine().render();e.setMode(Mode::WholeBody);CHECK(e.dirty());
     e.open(path);CHECK(!e.dirty()&&e.engine().mode()==Mode::Portrait&&e.engine().render().pixels()==saved.pixels());
-    CHECK(e.layerOpacity()==.3f);e.select(0);CHECK(!e.canPaint());
+    CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add);e.select(0);CHECK(!e.canPaint());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
-    std::cout<<"Native editor controller: palette, viewport mapping, strokes, files and modes passed\n";
+    std::cout<<"Native editor controller: zoom, thumbnails, palette, viewport mapping, strokes, files and modes passed\n";
 }

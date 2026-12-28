@@ -1,7 +1,7 @@
-# Avatar Studio Native — núcleo C++ (etapa 12, 0.12.0)
+# Avatar Studio Native — núcleo C++ (etapa 13, 0.13.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
-A etapa 12 acrescenta a primeira interface Win32 nativa, ligada às bibliotecas.
+A interface Win32 nativa chama diretamente as bibliotecas C++.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
 permanece utilizável enquanto a nova implementação é migrada. Nenhuma arte
 privada é incluída. O editor Lua permanece separado; o novo executável Win32 chama o núcleo C++ diretamente.
@@ -578,18 +578,49 @@ O workflow native-windows.yml prepara build e testes Windows e um artefato
 do executável sem as artes privadas. A execução do workflow depende das
 permissões e disponibilidade de GitHub Actions.
 
-Esta é a primeira interface funcional, não substituição completa do editor
-Lua. Não há miniaturas de peças/íris, navegação por zoom/pan, controle de
-pressão real da mesa (o mouse envia pressão 1), atalhos completos, ajuste
-de todas as opções de efeitos, nem tema nativo escuro completo dos controles.
+A etapa 12 é a primeira interface funcional, não substituição completa do editor
+Lua. A etapa 13 acrescenta miniaturas, navegação e pressão inicial da caneta.
+Ainda faltam ajustes de todas as opções de efeitos e tema nativo escuro completo.
 A renderização é síncrona na thread da janela, com prévias agrupadas por
-timer. Os controles e o executável Win32 ainda precisam de teste no Windows
-real; o controlador não depende de Win32 e tem testes próprios.
+timer. O workflow Windows da etapa 12 compilou o executável e passou os testes;
+interação visual e periféricos ainda precisam de validação em Windows real.
+
+## Galeria, navegação e caneta (etapa 13)
+
+- Galeria de seis miniaturas por página e destaque da peça selecionada.
+  Usa PNGs reais do catálogo, recortando margens transparentes e preservando
+  proporção. O filtro de miniatura usa cores ponderadas por alfa; pixels
+  invisíveis não contaminam as bordas. O cache LRU mantém até 48 miniaturas
+  (80 × 80 na interface), sem duplicar os PNGs originais em memória.
+- Prévia da íris selecionada, calculada pelo shader C++ existente.
+  Pressionar a miniatura avança para o próximo ID.
+- Zoom de 100% até 800% com roda do mouse, ancorado no cursor.
+  Arraste com botão central ou Espaço + botão esquerdo para movimentar;
+  Enquadrar restaura a vista. O controlador conserva as coordenadas nativas
+  para desenho independentemente de zoom ou deslocamento. A resolução de
+  prévia permanece selecionável separadamente.
+- Pincéis: suavidade, rotação, pressão habilitada/desabilitada, seis modos
+  de mesclagem da camada, além dos parâmetros existentes.
+- Caneta: WM_POINTERDOWN/UPDATE/UP e GetPointerPenInfo do Windows 10+
+  encaminham a pressão normalizada de 0 a 1. Mouse mantém pressão 1;
+  drivers que não fornecem eventos PT_PEN não terão sensibilidade à pressão.
+  Cancelamento por perda de captura protege o histórico.
+- Atalhos Ctrl+Z/Y, Ctrl+Shift+Z, Ctrl+S, Ctrl+O, Ctrl+0 e Esc no canvas.
+
+As miniaturas são prévias dos PNGs originais, não variantes renderizadas com
+a paleta atual. A primeira leitura de uma página decodifica os arquivos e
+pode demorar; o cache é temporário e o controle de memória do motor não
+inclui esses buffers pequenos da interface. Zoom e pan são estado de vista,
+não modificam arquivos de projeto. O teste do controlador verifica âncora,
+limite do zoom, realinhamento, transparência de miniaturas e persistência
+dos modos de mesclagem. A ativação física da pressão depende de teste
+com uma mesa digitalizadora e driver Windows Ink.
 
 ## Próximas migrações
 
-1. Completar os painéis nativos, miniaturas e integração da mesa digitalizadora.
-2. Avaliar componentes adicionais do Krita e validar/compilar no Windows
+1. Completar o painel de olhos, galeria avançada e controles adicionais de efeitos.
+2. Refinar a interface e a resposta do desenho em alta resolução.
+3. Avaliar componentes adicionais do Krita e validar a interação no Windows
    com o acervo real.
 
 Limitações: o raster integral só é materializado mediante a API raster();

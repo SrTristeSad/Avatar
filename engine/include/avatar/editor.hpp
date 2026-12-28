@@ -3,6 +3,23 @@
 #include <optional>
 
 namespace avatar {
+// View-only transform; zoom/pan never change project coordinates.
+class CanvasViewport {
+public:
+    void setArea(int width,int height);
+    void reset()noexcept;
+    void zoomAt(int x,int y,double factor);
+    void panBy(int dx,int dy)noexcept;
+    double zoom()const noexcept{return zoom_;}
+    Rect artwork()const noexcept;
+private:
+    void clampPan()noexcept;
+    int width_{1},height_{1};
+    double zoom_{1},panX_{},panY_{};
+};
+// Crop transparent margins, fit aspect ratio and filter premultiplied colors.
+Image makeThumbnail(const Image& image,int size);
+
 // Platform-independent controller shared by native frontends. The window
 // supplies viewport coordinates; project strokes always use native pixels.
 class EditorSession {
@@ -36,6 +53,10 @@ public:
     void stampImage(const std::filesystem::path& png);
     void setLayerOpacity(float value);
     float layerOpacity()const;
+    Blend layerBlend()const;
+    void setLayerBlend(Blend blend);
+    Image assetThumbnail(int ordinal,int size=80);
+    std::size_t thumbnailCacheEntries()const noexcept{return thumbnails_.size();}
     bool dirty()const noexcept{return dirty_;}
     void markDirty()noexcept{dirty_=true;}
     void save(const std::filesystem::path& path);
@@ -50,5 +71,8 @@ private:
     Brush brush_{makeBrushPreset("ink",{40,35,45,255})};
     Layer* strokeLayer_{};
     bool dirty_{false};
+    struct Thumb{std::filesystem::path path;int size;Image image;std::uint64_t used;};
+    std::vector<Thumb> thumbnails_;
+    std::uint64_t thumbnailClock_{};
 };
 }

@@ -1,9 +1,63 @@
 #include "avatar/editor.hpp"
 #include "avatar/png.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace avatar {
+void CanvasViewport::setArea(int width,int height){
+    width_=std::max(1,width);height_=std::max(1,height);clampPan();
+}
+void CanvasViewport::reset()noexcept{zoom_=1;panX_=panY_=0;}
+Rect CanvasViewport::artwork()const noexcept{
+    int fit=std::max(1,std::min(width_,height_)-36);
+    int side=std::max(1,static_cast<int>(std::lround(fit*zoom_)));
+    int x=static_cast<int>(std::lround((width_-side)*.5+panX_));
+    int y=static_cast<int>(std::lround((height_-side)*.5+panY_));
+    return {x,y,x+side,y+side};
+}
+void CanvasViewport::clampPan()noexcept{
+    int side=artwork().width();
+    const auto limit=[&](int area){return std::max(0.0,(area+side)*.5-std::min({24,area,side}));};
+    panX_=std::clamp(panX_,-limit(width_),limit(width_));
+    panY_=std::clamp(panY_,-limit(height_),limit(height_));
+}
+void CanvasViewport::zoomAt(int x,int y,double factor){
+    if(!std::isfinite(factor)||factor<=0)throw std::invalid_argument("invalid zoom factor");
+    auto old=artwork();
+    double u=(x-old.x0)/static_cast<double>(old.width()),v=(y-old.y0)/static_cast<double>(old.height());
+    zoom_=std::clamp(zoom_*factor,1.0,8.0);
+    if(zoom_==1){panX_=panY_=0;return;}
+    auto next=artwork();
+    panX_+=x-u*next.width()-next.x0;
+    panY_+=y-v*next.height()-next.y0;
+    clampPan();
+}
+void CanvasViewport::panBy(int dx,int dy)noexcept{panX_+=dx;panY_+=dy;clampPan();}
+Image makeThumbnail(const Image& source,int size){
+    if(size<16||size>192)throw std::invalid_argument("thumbnail size must be 16 to 192");
+    Image out(size,size);
+    auto bounds=source.alphaBounds();if(bounds.empty())return out;
+    int maxSide=size-8;
+    double scale=static_cast<double>(maxSide)/std::max(bounds.width(),bounds.height());
+    int w=std::max(1,static_cast<int>(std::lround(bounds.width()*scale)));
+    int h=std::max(1,static_cast<int>(std::lround(bounds.height()*scale)));
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        int x0=bounds.x0+x*bounds.width()/w;
+        int x1=bounds.x0+((x+1)*bounds.width()+w-1)/w;
+        int y0=bounds.y0+y*bounds.height()/h;
+        int y1=bounds.y0+((y+1)*bounds.height()+h-1)/h;
+        std::uint64_t a=0,r=0,g=0,b=0,n=0;
+        for(int sy=y0;sy<y1;++sy)for(int sx=x0;sx<x1;++sx){
+            auto p=source.at(sx,sy);a+=p.a;r+=p.r*p.a;g+=p.g*p.a;b+=p.b*p.a;++n;
+        }
+        if(a){
+            auto div=[](std::uint64_t v,std::uint64_t d){return static_cast<std::uint8_t>((v+d/2)/d);};
+            out.at((size-w)/2+x,(size-h)/2+y)={div(r,a),div(g,a),div(b,a),div(a,n)};
+        }
+    }
+    return out;
+}
 EditorSession::EditorSession(const std::filesystem::path& root,int size):engine_(root,size){}
 void EditorSession::setCategory(Category c){categoryDirectory(c);cancelStroke();category_=c;}
 void EditorSession::setChannel(Channel c){
@@ -85,6 +139,30 @@ float EditorSession::layerOpacity()const{
         if(it!=piece->layers().end())return it->second.opacity();
     }
     return 1;
+}
+Blend EditorSession::layerBlend()const{
+    if(auto* piece=engine_.editedPiece(category_)){
+        auto it=piece->layers().find(channel_);
+        if(it!=piece->layers().end())return it->second.blend();
+    }
+    return channel_==Channel::Light?Blend::Screen:
+           (channel_==Channel::Shadow||channel_==Channel::Texture)?Blend::Multiply:Blend::Normal;
+}
+void EditorSession::setLayerBlend(Blend value){
+    if(value<Blend::Normal||value>Blend::Add)throw std::invalid_argument("invalid blend");
+    cancelStroke();layer().setBlend(value);markDirty();
+}
+Image EditorSession::assetThumbnail(int ordinal,int size){
+    const auto& asset=engine_.catalog().at(engine_.mode(),category_,ordinal);
+    auto it=std::find_if(thumbnails_.begin(),thumbnails_.end(),[&](const Thumb& entry){return entry.path==asset.path&&entry.size==size;});
+    if(it!=thumbnails_.end()){it->used=++thumbnailClock_;return it->image;}
+    auto image=makeThumbnail(loadPng(asset.path),size);
+    if(thumbnails_.size()>=48){
+        auto oldest=std::min_element(thumbnails_.begin(),thumbnails_.end(),[](const Thumb& a,const Thumb& b){return a.used<b.used;});
+        thumbnails_.erase(oldest);
+    }
+    thumbnails_.push_back({asset.path,size,image,++thumbnailClock_});
+    return image;
 }
 void EditorSession::setLayerOpacity(float value){cancelStroke();layer().setOpacity(value);markDirty();}
 void EditorSession::save(const std::filesystem::path& path){endStroke();engine_.saveProject(path);dirty_=false;}

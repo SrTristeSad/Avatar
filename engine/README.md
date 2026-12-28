@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 17, 0.17.0)
+# Avatar Studio Native — núcleo C++ (etapa 18, 0.18.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -220,7 +220,7 @@ auto report = engine.loadProject("C:/Avatar/personagem.avatar");
 
 ### Formato nativo e migração
 
-O formato textual .avatar (avatar-native-3, com leitura de versões 1 e 2) guarda ambos os catálogos,
+O formato textual .avatar (avatar-native-3 ou 4 quando há preenchimento, com leitura de versões 1–4) guarda ambos os catálogos,
 peças selecionadas pelo nome estável do arquivo, paletas, olhos, efeitos,
 ajustes de acabamento, texturas procedurais, pontas e estampas importadas e camadas/traços editáveis,
 inclusive de peças não selecionadas. Não inclui os PNGs do catálogo privado. O arquivo referencia o catálogo
@@ -700,11 +700,40 @@ com uma mesa digitalizadora e driver Windows Ink.
   Testes de raster, cancelamento, undo/redo, eventos em lote e reabertura
   verificam a continuidade do projeto.
 
+## Balde de preenchimento (etapa 18)
+
+- Ferramenta Balde na aba Pintura, com painel próprio: cor compartilhada
+  com o pincel, tolerância RGBA de 0 a 255 (maior diferença por canal),
+  opacidade, área conectada por quatro vizinhos ou todos os pixels
+  semelhantes e opção de apagar a tinta do canal.
+- Busca por segmentos horizontais, com máscara editável e alfa do PNG
+  original: preserva transparência e áreas protegidas. A referência
+  combina os materiais do PNG original com a pintura do canal ativo
+  (ignorando opacidade/mesclagem/desfoque e demais canais). Uma linha
+  pintada nesse canal pode servir de fronteira. Ajustes globais da paleta
+  e iluminação não alteram a região escolhida.
+- Segmentos exatos são gravados como uma única operação de histórico,
+  usando a mesma rasterização em tiles e undo/redo com cache ou replay.
+  A mudança de paleta não recalcula a área. Limites: 65.536 segmentos
+  por preenchimento, 262.144 por camada, além do limite de 600 operações
+  e 12.000 pontos dos traços de pincel. Regiões excessivamente
+  fragmentadas são rejeitadas antes de pintar.
+- Arquivo .avatar passa a avatar-native-4 somente se tiver operações de
+  preenchimento, podendo misturá-las com traços e PNGs incorporados.
+  Projetos sem preenchimento continuam no formato 3; leitor aceita 1–4
+  e o TXT legado. Versões antigas não abrem arquivos formato 4.
+- Testes comparam a busca em segmentos com BFS de referência em mapas
+  aleatórios, validam máscara, tolerância, fronteiras, histórico,
+  opacidade/remoção e reabertura de projeto misto. O balde ainda faz o
+  preenchimento síncrono; desempenho e interação no Windows precisam
+  ser medidos com artes reais.
+
 ## Próximas migrações
 
-1. Refinar a composição e prévia durante traços, validar em uma mesa
-   digitalizadora real e com o acervo privado.
-2. Avaliar componentes adicionais do Krita, preenchimento e seleção de áreas.
+1. Seleção de áreas e operações restritas à seleção, incluindo
+   marcação visual não destrutiva.
+2. Refinar a composição e prévia durante traços, validar com acervo real
+   e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
 Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo de operações fora
@@ -712,4 +741,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 16 passou no CI; a etapa 17 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 17 passou no CI; a etapa 18 requer nova compilação e validação visual.

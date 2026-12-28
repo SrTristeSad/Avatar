@@ -91,7 +91,12 @@ Brush makeBrushPreset(std::string_view id, Pixel color);
 Brush normalizeBrush(Brush brush);
 Brush makeImageBrush(Image image, ImageBrushMode mode, Pixel color={0,0,0,255});
 
-struct Stroke { Brush brush; std::vector<Point> points; };
+struct FillSpan {int y{},x0{},x1{};bool operator==(const FillSpan&)const=default;}; // Half-open runs
+inline constexpr std::size_t maxFillSpans=65536,maxLayerFillSpans=262144;
+struct FillOptions {int tolerance{16};bool contiguous{true};float opacity{1};bool erase{false};};
+std::vector<FillSpan> findFillSpans(const Image& reference,std::span<const std::uint8_t> mask,
+                                    int x,int y,int tolerance,bool contiguous=true);
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -200,6 +205,7 @@ private:
     void trimHistoryCache();
     struct CachedDelta{detail::TiledRaster::Delta delta;Rect before,after;};
     void include(const Brush& brush,Point point);
+    void include(const Stroke& stroke);
     void changed() noexcept;
     friend class Piece;
     detail::TiledRaster raster_;
@@ -213,7 +219,7 @@ private:
     HistoryStats historyStats_;
     Rect activeBefore_;
     Rect affected_;
-    std::size_t committedPoints_{};
+    std::size_t committedPoints_{},committedFillSpans_{};
     std::uint64_t revision_{};
 };
 
@@ -241,6 +247,7 @@ public:
 
     Rect sourceBounds() const noexcept {return sourceBounds_;}
     void setEditableMask(std::vector<std::uint8_t> mask);
+    bool floodFill(Channel channel,int x,int y,Pixel color,FillOptions options);
     std::array<std::uint64_t,6> renderStamp() const noexcept;
 private:
     Image source_;

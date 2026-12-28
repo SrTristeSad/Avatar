@@ -141,6 +141,11 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
 }
 std::string strokeText(const Stroke& stroke,int imageId){
     const auto& b=stroke.brush;
+    if(!stroke.fill.empty()){
+        std::string s="fill,"+color(b.color)+","+value(b.flow)+","+value(b.erase);
+        for(auto run:stroke.fill)s+=";"+std::to_string(run.y)+","+std::to_string(run.x0)+","+std::to_string(run.x1);
+        return s;
+    }
     std::string s=color(b.color)+","+value(b.size)+","+value(b.softness)+","+value(b.flow)+","+value(b.erase)+","+value(b.usePressure);
     s+=","+value(static_cast<int>(b.tip))+","+value(b.aspect)+","+value(b.rotation)+","+value(b.spacing)
        +","+value(static_cast<int>(b.pressureCurve))+","+value(b.sizePressure)+","+value(b.flowPressure)
@@ -149,17 +154,31 @@ std::string strokeText(const Stroke& stroke,int imageId){
     return s;
 }
 Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr){
+    if(s.starts_with("fill,")){
+        if(legacy||version!=4)throw std::runtime_error("unexpected fill operation");
+        auto parts=split(s,';');
+        if(parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid fill span count");
+        auto h=split(parts[0],',');if(h.size()!=4)throw std::runtime_error("invalid fill header");
+        Stroke result;result.brush.color=pixel(h[1]);result.brush.flow=number<float>(h[2]);
+        result.brush.erase=boolean(h[3]);result.brush.usePressure=false;
+        result.fill.reserve(parts.size()-1);
+        for(std::size_t i=1;i<parts.size();++i){
+            auto run=split(parts[i],',');if(run.size()!=3)throw std::runtime_error("invalid fill span");
+            result.fill.push_back({number<int>(run[0]),number<int>(run[1]),number<int>(run[2])});
+        }
+        return result;
+    }
     auto parts=split(s,';');if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
     auto head=split(parts[0],',');Stroke stroke;auto& b=stroke.brush;
     if(legacy){
         if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
         b={legacyColor,number<float>(head[0])*scale,number<float>(head[1]),number<float>(head[2]),boolean(head[3]),false};
     }else{
-        if(head.size()!=(version==3?17u:version==2?16u:6u))throw std::runtime_error("invalid native stroke");
+        if(head.size()!=(version>=3?17u:version==2?16u:6u))throw std::runtime_error("invalid native stroke");
         b={pixel(head[0]),number<float>(head[1]),number<float>(head[2]),number<float>(head[3]),boolean(head[4]),boolean(head[5])};
         if(version>=2){
             auto tip=number<int>(head[6]),curve=number<int>(head[10]),texture=number<int>(head[13]);
-            if(tip<0||tip>(version==3?4:2)||curve<0||curve>2||texture<0||texture>3)
+            if(tip<0||tip>(version>=3?4:2)||curve<0||curve>2||texture<0||texture>3)
                 throw std::runtime_error("invalid brush option");
             b.tip=static_cast<BrushTip>(tip);b.aspect=number<float>(head[7]);
             b.rotation=number<float>(head[8]);b.spacing=number<float>(head[9]);
@@ -167,7 +186,7 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
             b.sizePressure=number<float>(head[11]);b.flowPressure=number<float>(head[12]);
             b.texture=static_cast<BrushTexture>(texture);b.textureAmount=number<float>(head[14]);
             b.textureSeed=number<std::uint32_t>(head[15]);
-            if(version==3){
+            if(version>=3){
                 int id=number<int>(head[16]);
                 if(id<0||((tip>=3)!=(id!=0)))throw std::runtime_error("invalid brush image reference");
                 if(id){
@@ -309,7 +328,10 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             if(layer.strokeActive())throw std::logic_error("finish active stroke before saving");
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
-            int s=0;for(const auto& stroke:layer.strokes())r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image));
+            int s=0;for(const auto& stroke:layer.strokes()){
+                if(!stroke.fill.empty())r["format"]="avatar-native-4";
+                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image));
+            }
         }
     }
     saveRecords(destination,r);
@@ -323,8 +345,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3")){
-        const int version=*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4")){
+        const int version=*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -336,7 +358,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         std::map<int,BrushImage> images;
         for(const auto& [key,v]:r){
             if(!key.starts_with("brushImage."))continue;
-            if(version!=3)throw std::runtime_error("unexpected brush image in old format");
+            if(version<3)throw std::runtime_error("unexpected brush image in old format");
             int id=number<int>(std::string_view(key).substr(11));
             auto parts=split(v,',');
             if(id<=0||parts.size()!=3)throw std::runtime_error("invalid embedded brush image");

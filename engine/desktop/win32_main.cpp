@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -206,8 +206,8 @@ struct App{
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
-        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde"})item(PaintToolBox,t);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -232,6 +232,13 @@ struct App{
         label(22,12,407,308,L"Restaura a qualidade escolhida ao finalizar.");
         button(SaveBrushPrefs,22,12,438,150,L"Salvar pincéis…");
         button(LoadBrushPrefs,22,170,438,150,L"Carregar pincéis…");
+        button(FillColor,23,12,171,308,L"Cor do preenchimento");
+        slider(FillTolerance,23,212,L"Tolerância (0–255)",255);
+        slider(FillOpacity,23,260,L"Opacidade do balde",100);
+        button(FillContiguous,23,12,311,308,L"Somente área conectada",BS_AUTOCHECKBOX);
+        button(FillErase,23,12,348,308,L"Apagar área do canal",BS_AUTOCHECKBOX);
+        label(23,12,396,308,L"Referência: material e pintura do canal.");
+        label(23,12,420,308,L"Respeita a máscara editável da peça.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -402,6 +409,10 @@ struct App{
         const auto& b=session->brush();
         choose(PresetBox,static_cast<int>(session->activePresetIndex()));
         setText(BrushColor,L"Cor do pincel   "+hex(b.color));
+        setText(FillColor,L"Cor do preenchimento   "+hex(b.color));
+        const auto& fill=session->fillOptions();
+        slide(FillTolerance,fill.tolerance);slide(FillOpacity,int(fill.opacity*100));
+        check(FillContiguous,fill.contiguous);check(FillErase,fill.erase);
         SendMessageW(control(BrushSize),TBM_SETRANGEMAX,TRUE,b.image.get()?2000:500);
         slide(BrushSize,int(b.size));slide(BrushFlow,int(b.flow*100));slide(BrushSoftness,int(b.softness*100));
         slide(BrushRotation,int(std::fmod(b.rotation+360.f,360.f)));
@@ -413,7 +424,7 @@ struct App{
         bool paint=session->canPaint(),visible=session->layerVisible();
         setText(PaintTarget,paint?(visible?L"Peça para pintar":L"Camada oculta"):L"Selecione uma peça editável");
         for(int id:{ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,BrushSoftness,BrushRotation,LayerOpacity,Stamp,Pressure,LayerBlend,BrushReset,
-                    QuickEraser,ImportMode,BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,LayerBlur,LayerVisible})
+                    QuickEraser,ImportMode,BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,LayerBlur,LayerVisible,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase})
             EnableWindow(control(id),paint);
         slide(LayerOpacity,int(session->layerOpacity()*100));slide(LayerBlur,int(session->layerBlur()*100));
         choose(LayerBlend,static_cast<int>(session->layerBlend())-1);check(LayerVisible,visible);check(AdaptivePreview,adaptivePreview);
@@ -427,6 +438,10 @@ struct App{
     }
     bool beginPaint(int x,int y,float pressure=1){
         if(tab!=2)return false;
+        if(session->paintTool()==PaintTool::Fill){
+            if(session->fillAt(viewport(),x,y))requestFrame();
+            return false;
+        }
         if(session->paintTool()==PaintTool::Eyedropper){
             if(session->pickBrushColor(viewport(),x,y,frameSize>0?frameSize:previewSize))syncPaint();
             return false;
@@ -503,7 +518,10 @@ struct App{
                 case AssetBox:session->select(n+(session->category()==Category::Body?1:0));sync();break;
                 case Quality:previewSize=n==0?500:n==1?1000:e.canvasSize();break;
                 case ChannelBox:session->setChannel(static_cast<Channel>(n));sync();break;
-                case PaintToolBox:session->setPaintTool(static_cast<PaintTool>(n));syncPaint();return;
+                case PaintToolBox:
+                    session->setPaintTool(static_cast<PaintTool>(n));
+                    if(session->paintTool()==PaintTool::Fill)paintPanel=3;else if(paintPanel==3)paintPanel=0;
+                    choose(PaintPanel,paintPanel);layout();syncPaint();return;
                 case PaintPanel:paintPanel=n;layout();syncPaint();return;
                 case PresetBox:
                     if(static_cast<std::size_t>(n)<brushPresets().size())session->usePreset(brushPresets()[n].id);
@@ -548,7 +566,11 @@ struct App{
                 if(colorDialog(window,value)){session->markDirty();sync();}break;
             }
             case Pressure:session->brush().usePressure=checked(id);refreshBrushPreview();return;
-            case QuickEraser:if(tab==2&&session->canPaint()){if(session->paintTool()==PaintTool::Eyedropper)session->setPaintTool(PaintTool::Freehand);session->toggleEraser();syncPaint();}return;
+            case QuickEraser:if(tab==2&&session->canPaint()){
+                if(session->paintTool()==PaintTool::Fill||session->paintTool()==PaintTool::Eyedropper)session->setPaintTool(PaintTool::Freehand);
+                if(paintPanel==3){paintPanel=0;choose(PaintPanel,0);layout();}
+                session->toggleEraser();syncPaint();
+            }return;
             case BrushReset:session->resetBrush();syncPaint();return;
             case AdaptivePreview:adaptivePreview=checked(id);break;
             case SaveBrushPrefs:{
@@ -580,7 +602,9 @@ struct App{
             case Random:e.randomize();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
-            case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
+            case FillContiguous:session->fillOptions().contiguous=checked(id);return;
+            case FillErase:session->fillOptions().erase=checked(id);return;
+            case FillColor:case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
             case Undo:session->undo();break;
             case Redo:session->redo();break;
             case Stamp:importBrush();syncPaint();return;
@@ -609,6 +633,8 @@ struct App{
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
             case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
+            case FillTolerance:session->fillOptions().tolerance=n;return;
+            case FillOpacity:session->fillOptions().opacity=value;return;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
             case BrushFlow:session->brush().flow=value;refreshBrushPreview();return;
             case BrushSoftness:session->brush().softness=value;refreshBrushPreview();return;

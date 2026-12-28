@@ -101,6 +101,22 @@ int main(){
     CHECK(reloaded.pickBrushColor(geometryView,148,158,64)&&!reloaded.dirty());
     CHECK(reloaded.brush().color==(Pixel{expected.r,expected.g,expected.b,255}));
     CHECK(!reloaded.pickBrushColor(geometryView,19,158,64)&&!reloaded.beginStroke(geometryView,148,158));
+    EditorSession bucket(t.path,size);bucket.engine().select(Category::Eyes,0);
+    auto bucketClean=bucket.engine().render();bucket.setPaintTool(PaintTool::Fill);
+    bucket.fillOptions().tolerance=0;bucket.brush().color={12,130,230,255};
+    CHECK(!bucket.fillAt(geometryView,19,158)&&!bucket.dirty());
+    CHECK(bucket.fillAt(geometryView,148,158)&&bucket.dirty());
+    auto bucketPainted=bucket.engine().render();CHECK(bucketPainted.pixels()!=bucketClean.pixels());
+    CHECK(bucket.undo()&&bucket.engine().render().pixels()==bucketClean.pixels()&&bucket.redo());
+    auto mixedPng=t.path/"mixed.png";savePng(mixedPng,Image(6,6,{200,30,70,255}));bucket.stampImage(mixedPng);
+    bucket.setPaintTool(PaintTool::Stamp);CHECK(bucket.beginStroke(geometryView,100,100));bucket.endStroke();
+    auto bucketFile=t.path/"fill.avatar";bucket.save(bucketFile);
+    auto mixedFrame=bucket.engine().render();
+    {std::ifstream in(bucketFile);std::string line;bool version4=false;while(std::getline(in,line))if(line=="format=avatar-native-4")version4=true;CHECK(version4);}
+    EditorSession reopened(t.path,size);reopened.open(bucketFile);
+    CHECK(reopened.engine().render().pixels()==mixedFrame.pixels()&&!reopened.dirty());
+    auto& mixedLayer=reopened.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    CHECK(mixedLayer.strokes()[0].fill.size()==static_cast<std::size_t>(size)&&mixedLayer.strokes()[1].brush.image.get());
     EditorSession e(t.path,size);CHECK(!e.dirty()&&e.canPaint()&&e.colorCount()==3);
     auto firstThumb=e.assetThumbnail(1);CHECK(firstThumb.width()==80&&e.thumbnailCacheEntries()==1);
     CHECK(e.assetThumbnail(1).pixels()==firstThumb.pixels()&&e.thumbnailCacheEntries()==1);
@@ -188,5 +204,5 @@ int main(){
     CHECK(e.eyeStyle(EyeSide::Right)==28&&e.engine().state().eyes.heterochromia&&e.engine().state().eyes.pupil==.75f);
     CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add&&e.layerBlur()==.22f&&e.layerVisible());e.select(0);CHECK(!e.canPaint());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
-    std::cout<<"Native editor controller: geometric tools, eyedropper, batched input, preferences and project persistence passed\n";
+    std::cout<<"Native editor controller: fill, geometric tools, eyedropper, batched input and project persistence passed\n";
 }

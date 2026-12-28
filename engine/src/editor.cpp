@@ -209,8 +209,16 @@ bool EditorSession::pickBrushColor(Rect viewport,int x,int y,int previewSize){
     if(!p.a)return false;
     brush_.color={p.r,p.g,p.b,255};return true;
 }
+bool EditorSession::fillAt(Rect viewport,int x,int y){
+    if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    auto p=point(viewport,x,y,1);int size=engine_.canvasSize();
+    int px=std::clamp(static_cast<int>(p.x),0,size-1),py=std::clamp(static_cast<int>(p.y),0,size-1);
+    bool changed=engine_.edit(category_).floodFill(channel_,px,py,brush_.color,fillOptions_);
+    if(changed)markDirty();
+    return changed;
+}
 void EditorSession::setPaintTool(PaintTool tool){
-    if(tool<PaintTool::Freehand||tool>PaintTool::Eyedropper)throw std::invalid_argument("invalid paint tool");
+    if(tool<PaintTool::Freehand||tool>PaintTool::Fill)throw std::invalid_argument("invalid paint tool");
     cancelStroke();paintTool_=tool;
 }
 std::vector<Point> EditorSession::shapePreview()const{
@@ -220,7 +228,7 @@ std::vector<Point> EditorSession::shapePreview()const{
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
     auto p=point(viewport,x,y,pressure);
-    if(paintTool_==PaintTool::Eyedropper)return false;
+    if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill)return false;
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p};return true;
     }

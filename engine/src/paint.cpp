@@ -190,6 +190,15 @@ void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b) {
     }
 }
 void rasterize(detail::TiledRaster& target,const Stroke& s){
+    if(!s.fill.empty()){
+        for(auto run:s.fill)for(int x=run.x0;x<run.x1;++x){
+            auto p=target.at(x,run.y);
+            if(s.brush.erase){p.a=byte(f(p.a)*(1-s.brush.flow*f(s.brush.color.a)));if(!p.a)p={};}
+            else p=over(p,s.brush.color,s.brush.flow);
+            target.set(x,run.y,p);
+        }
+        return;
+    }
     stamp(target,s.brush,s.points.front());
     for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i]);
 }
@@ -217,8 +226,18 @@ Point checkedPoint(Point p,int width,int height){
     p.pressure=unit(p.pressure);return p;
 }
 void validate(Stroke& s,int width,int height){
-    if(s.points.empty()||s.points.size()>maxPoints)throw std::invalid_argument("invalid stroke point count");
     s.brush=checkedBrush(s.brush);
+    if(!s.fill.empty()){
+        if(!s.points.empty()||s.fill.size()>maxFillSpans||s.brush.image.get())throw std::invalid_argument("invalid fill operation");
+        FillSpan prev{-1,0,0};
+        for(auto run:s.fill){
+            if(run.y<0||run.y>=height||run.x0<0||run.x1>width||run.x0>=run.x1||
+               run.y<prev.y||(run.y==prev.y&&run.x0<prev.x1))throw std::invalid_argument("invalid fill span");
+            prev=run;
+        }
+        return;
+    }
+    if(s.points.empty()||s.points.size()>maxPoints)throw std::invalid_argument("invalid stroke point count");
     for(auto& p:s.points)p=checkedPoint(p,width,height);
 }
 void sameSize(const Image& a,const Image& b) {
@@ -477,6 +496,10 @@ void Layer::include(const Brush& brush,Point p){
                 std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
     affected_=unite(affected_,region);
 }
+void Layer::include(const Stroke& stroke){
+    for(auto p:stroke.points)include(stroke.brush,p);
+    for(auto run:stroke.fill)affected_=unite(affected_,{run.x0,run.y,run.x1,run.y+1});
+}
 void Layer::setHistoryCacheBudget(std::size_t bytes){
     if(active_)throw std::logic_error("stroke active");
     historyBudget_=bytes;trimHistoryCache();
@@ -564,19 +587,19 @@ void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
     validate(s,raster_.width(),raster_.height());
     std::size_t points=s.points.size()+committedPoints_;
-    if(history_.size()>=maxStrokes||points>maxPoints) throw std::length_error("layer painting history full");
+    if(history_.size()>=maxStrokes||points>maxPoints||s.fill.size()>maxLayerFillSpans-committedFillSpans_) throw std::length_error("layer painting history full");
     const auto index=history_.size();
     beginDelta();
     history_.push_back(std::move(s));
     redo_.clear();discardRedoDeltas(index);
-    committedPoints_=points;
+    committedPoints_=points;committedFillSpans_+=history_.back().fill.size();
     rasterize(raster_,history_.back());
-    for(auto p:history_.back().points)include(history_.back().brush,p);
+    include(history_.back());
     remember(index,raster_.finishDelta(),activeBefore_);changed();
 }
 void Layer::rebuild() {
     raster_.clear();affected_={};
-    for(const auto& s:history_){rasterize(raster_,s);for(auto p:s.points)include(s.brush,p);}
+    for(const auto& s:history_){rasterize(raster_,s);include(s);}
     changed();
 }
 bool Layer::undo(){
@@ -584,6 +607,7 @@ bool Layer::undo(){
     if(history_.empty())return false;
     auto index=history_.size()-1;
     const auto points=history_.back().points.size();
+    committedFillSpans_-=history_.back().fill.size();
     redo_.push_back(std::move(history_.back()));history_.pop_back();committedPoints_-=points;
     if(auto it=historyCache_.find(index);it!=historyCache_.end()){
         raster_.applyDelta(it->second.delta,false);affected_=it->second.before;
@@ -595,16 +619,85 @@ bool Layer::redo(){
     if(active_)throw std::logic_error("stroke active");
     if(redo_.empty())return false;
     auto index=history_.size();
-    history_.push_back(std::move(redo_.back()));redo_.pop_back();committedPoints_+=history_.back().points.size();
+    history_.push_back(std::move(redo_.back()));redo_.pop_back();committedPoints_+=history_.back().points.size();committedFillSpans_+=history_.back().fill.size();
     if(auto it=historyCache_.find(index);it!=historyCache_.end()){
         raster_.applyDelta(it->second.delta,true);affected_=it->second.after;
         ++historyStats_.cachedRedo;
     }else{
         beginDelta();rasterize(raster_,history_.back());
-        for(auto p:history_.back().points)include(history_.back().brush,p);
+        include(history_.back());
         remember(index,raster_.finishDelta(),activeBefore_);++historyStats_.replayedRedo;
     }
     changed();return true;
+}
+std::vector<FillSpan> findFillSpans(const Image& image,std::span<const std::uint8_t> mask,int x,int y,int tolerance,bool contiguous){
+    const int w=image.width(),h=image.height();
+    if(!mask.empty()&&mask.size()!=image.pixels().size())throw std::invalid_argument("invalid fill mask");
+    if(tolerance<0||tolerance>255)throw std::invalid_argument("invalid fill tolerance");
+    if(x<0||x>=w||y<0||y>=h)return {};
+    const auto seedIndex=static_cast<std::size_t>(y)*w+x;
+    const auto seed=image.pixels()[seedIndex];
+    if(!seed.a||(!mask.empty()&&!mask[seedIndex]))return {};
+    std::vector<FillSpan> spans;
+    auto matches=[&](int px,int py){
+        auto i=static_cast<std::size_t>(py)*w+px;auto p=image.pixels()[i];
+        if(!p.a||(!mask.empty()&&!mask[i]))return false;
+        auto diff=[](int a,int b){return std::abs(a-b);};
+        return std::max({diff(p.r,seed.r),diff(p.g,seed.g),diff(p.b,seed.b),diff(p.a,seed.a)})<=tolerance;
+    };
+    auto add=[&](int py,int a,int b){
+        if(spans.size()>=maxFillSpans)throw std::length_error("fill region too fragmented");
+        spans.push_back({py,a,b});
+    };
+    if(!contiguous){
+        for(int py=0;py<h;++py)for(int px=0;px<w;){
+            if(!matches(px,py)){++px;continue;}
+            int a=px++;while(px<w&&matches(px,py))++px;add(py,a,px);
+        }
+        return spans;
+    }
+    std::vector<std::uint8_t> visited(image.pixels().size());
+    auto available=[&](int px,int py){return !visited[static_cast<std::size_t>(py)*w+px]&&matches(px,py);};
+    auto expand=[&](int px,int py){
+        int a=px,b=px+1;
+        while(a>0&&available(a-1,py))--a;
+        while(b<w&&available(b,py))++b;
+        add(py,a,b);
+        std::fill_n(visited.data()+static_cast<std::size_t>(py)*w+a,b-a,std::uint8_t{1});
+        return b;
+    };
+    expand(x,y);
+    for(std::size_t i=0;i<spans.size();++i){
+        auto run=spans[i];
+        for(int py:{run.y-1,run.y+1}){
+            if(py<0||py>=h)continue;
+            for(int px=run.x0;px<run.x1;){
+                if(available(px,py))px=expand(px,py);else ++px;
+            }
+        }
+    }
+    std::sort(spans.begin(),spans.end(),[](FillSpan a,FillSpan b){return a.y<b.y||(a.y==b.y&&a.x0<b.x0);});
+    return spans;
+}
+bool Piece::floodFill(Channel channel,int x,int y,Pixel color,FillOptions options){
+    if(x<0||x>=source_.width()||y<0||y>=source_.height())return false;
+    options.opacity=unit(options.opacity);
+    if(!options.opacity||!color.a)return false;
+    auto current=layers_.find(channel);
+    if(current!=layers_.end()&&(!current->second.visible()||current->second.strokeActive()))return false;
+    // Use the original material keys plus the active channel's paint, without
+    // other layers or global lighting changing the region boundaries.
+    Image reference=source_;
+    if(current!=layers_.end()){
+        const auto& overlay=current->second;
+        for(auto tile:overlay.raster_.tileBounds())for(int py=tile.y0;py<tile.y1;++py)for(int px=tile.x0;px<tile.x1;++px){
+            auto& p=reference.at(px,py);if(p.a)p=over(p,overlay.raster_.at(px,py),1);
+        }
+    }
+    auto spans=findFillSpans(reference,editableMask_,x,y,options.tolerance,options.contiguous);
+    if(spans.empty())return false;
+    Brush brush;brush.color=color;brush.flow=options.opacity;brush.erase=options.erase;brush.usePressure=false;
+    layer(channel).paint({brush,{},std::move(spans)});return true;
 }
 Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(source)),editableMask_(std::move(mask)){
     validateMask(source_,editableMask_);

@@ -175,8 +175,10 @@ void Piece::setWeave(Weave settings) {
     settings.opacity=unit(settings.opacity);
     weave_=settings;
 }
-Image Piece::render() const{
-    Image out=source_;
+Image Piece::render() const { return renderOn(source_); }
+Image Piece::renderOn(const Image& recolored) const{
+    sameSize(source_,recolored);
+    Image out=recolored;
     // Drawing first; texture and finish channels affect the design too.
     for(Channel ch:{Channel::Drawing,Channel::Texture,Channel::Shadow,Channel::Light}) {
         if(ch==Channel::Texture && weave_ && weave_->opacity>0 && weave_->intensity>0) {

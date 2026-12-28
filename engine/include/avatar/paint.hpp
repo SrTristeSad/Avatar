@@ -23,6 +23,8 @@ public:
     Pixel& at(int x, int y);
     const Pixel& at(int x, int y) const;
     const std::vector<Pixel>& pixels() const noexcept { return pixels_; }
+    Pixel* data() noexcept { return pixels_.data(); }
+    const Pixel* data() const noexcept { return pixels_.data(); }
 private:
     int width_, height_;
     std::vector<Pixel> pixels_;
@@ -93,6 +95,7 @@ public:
     void clearWeave() noexcept { weave_.reset(); }
     const std::optional<Weave>& weave() const noexcept { return weave_; }
     Image render() const;
+    Image renderOn(const Image& recolored) const;
 private:
     Image source_;
     // Optional material coverage, 0 = protected, 255 = editable.

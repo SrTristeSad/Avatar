@@ -138,5 +138,10 @@ Piece& CharacterEngine::edit(Category category){
     }
     return loadEditable(mode_,category,selected(category)).piece;
 }
+const Piece* CharacterEngine::editedPiece(Category category)const{
+    const int n=selected(category);if(!n)return nullptr;
+    auto it=loaded_.find(Key{mode_,category,catalog_.at(mode_,category,n).filename});
+    return it!=loaded_.end()&&it->second.edited?&it->second.piece:nullptr;
+}
 void CharacterEngine::exportPng(const std::filesystem::path& path){savePng(path,render());}
 }

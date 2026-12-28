@@ -1,9 +1,10 @@
-# Avatar Studio Native — núcleo C++ (etapa 11, 0.11.0)
+# Avatar Studio Native — núcleo C++ (etapa 12, 0.12.0)
 
-Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
+Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
+A etapa 12 acrescenta a primeira interface Win32 nativa, ligada às bibliotecas.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
 permanece utilizável enquanto a nova implementação é migrada. Nenhuma arte
-privada é incluída. A nova biblioteca ainda não é chamada pelo editor.
+privada é incluída. O editor Lua permanece separado; o novo executável Win32 chama o núcleo C++ diretamente.
 
 ## Compilar e testar
 
@@ -544,10 +545,50 @@ pode haver reconstrução de cache e undo mais lento. A configuração de execu�
 não é salva no .avatar, mas é preservada quando um projeto é restaurado
 na mesma instância do motor.
 
+## Primeira interface nativa Windows (etapa 12)
+
+avatar_studio.exe é um executável GUI Win32 (C++20, GDI e controles do Windows),
+com a área de trabalho escura, tela de avatar à esquerda e painel de controles
+à direita, seguindo a organização do editor autoral Lua. O controlador
+EditorSession é independente do sistema operacional e foi testado em Linux.
+
+- Barra superior: selecionar pasta de artes, abrir/salvar .avatar, importar
+  TXT legado, exportar PNG, alternar Retrato/Corpo inteiro, fundo e resolução
+  de prévia (500, 1000 ou nativa).
+- Peças: selecionar uma das 14 categorias e o PNG do catálogo; aplicar cores
+  do material, sortear avatar/cores e comparar arte original e com efeitos.
+- Efeitos: sombra suave/marcada, luz de recorte, sombra projetada, ângulo,
+  volume, rubor, textura da peça e escolha por ID de íris.
+- Pintura: escolher a peça em Peças, abrir Pintura, selecionar desenho,
+  textura, sombra ou luz, pincel, cor, tamanho, fluxo e opacidade da camada;
+  desenhar com o mouse na prévia, desfazer/refazer e importar estampa PNG.
+  Os traços usam coordenadas nativas, ainda que a prévia seja menor.
+- Aviso de alterações não salvas ao trocar pasta/projeto ou fechar.
+
+Para compilar no Windows com Visual Studio 2022, CMake e vcpkg configurado:
+```bat
+set VCPKG_ROOT=C:\vcpkg
+build-native.bat
+build-native\Release\avatar_studio.exe .
+```
+O argumento opcional é o diretório do projeto que contém assets/. Sem arte
+privada, o aplicativo abre com tela vazia; escolha Artes para apontar para o
+acervo. O script instala libpng estático, compila Release x64 e roda os testes.
+O workflow native-windows.yml prepara build e testes Windows e um artefato
+do executável sem as artes privadas. A execução do workflow depende das
+permissões e disponibilidade de GitHub Actions.
+
+Esta é a primeira interface funcional, não substituição completa do editor
+Lua. Não há miniaturas de peças/íris, navegação por zoom/pan, controle de
+pressão real da mesa (o mouse envia pressão 1), atalhos completos, ajuste
+de todas as opções de efeitos, nem tema nativo escuro completo dos controles.
+A renderização é síncrona na thread da janela, com prévias agrupadas por
+timer. Os controles e o executável Win32 ainda precisam de teste no Windows
+real; o controlador não depende de Win32 e tem testes próprios.
+
 ## Próximas migrações
 
-1. Interface C++ com controles de desenho, efeitos, paleta e projetos,
-   incluindo integração do driver de caneta.
+1. Completar os painéis nativos, miniaturas e integração da mesa digitalizadora.
 2. Avaliar componentes adicionais do Krita e validar/compilar no Windows
    com o acervo real.
 
@@ -557,4 +598,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita e o build CMake/MSVC ainda não foram integrados/testados.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 aguarda validação.

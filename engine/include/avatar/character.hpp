@@ -140,6 +140,7 @@ public:
     // Returns editable data for the current piece. Its paint is retained when
     // switching pieces/modes; references remain valid for edited pieces.
     Piece& edit(Category category);
+    const Piece* editedPiece(Category category)const;
     int canvasSize()const noexcept{return size_;}
     Image render();
     Image renderPreview(int size);

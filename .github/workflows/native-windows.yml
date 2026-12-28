@@ -1,0 +1,39 @@
+name: Avatar Native Windows
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'engine/**'
+      - 'CMakeLists.txt'
+      - 'build-native.bat'
+      - '.github/workflows/native-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PNG library
+        shell: pwsh
+        run: vcpkg install libpng:x64-windows-static
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S . -B build-native -A x64
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - name: Build native editor and tests
+        run: cmake --build build-native --config Release --parallel
+      - name: Run native tests
+        run: ctest --test-dir build-native -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Avatar-Studio-Native-Windows-x64
+          path: |
+            build-native/Release/avatar_studio.exe
+            engine/README.md
+            engine/third_party/krita/COPYING.LIB
+          if-no-files-found: error

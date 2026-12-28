@@ -119,7 +119,7 @@ float textureCoverage(const Brush& brush,int x,int y){
     }
     return 1-brush.textureAmount*(1-pattern);
 }
-void stamp(detail::TiledRaster& target, const Brush& brush, Point p,const SelectionMask* selection=nullptr) {
+void stampOne(detail::TiledRaster& target, const Brush& brush, Point p,const SelectionMask* selection,bool flipX,bool flipY) {
     const float pressure=mappedPressure(brush,p.pressure);
     const float flow=pressureFactor(pressure,brush.flowPressure);
     const float size=pressureFactor(pressure,brush.sizePressure);
@@ -143,7 +143,7 @@ void stamp(detail::TiledRaster& target, const Brush& brush, Point p,const Select
     for(int y=y0;y<=y1;++y){
         auto paintRun=[&](int left,int right){
     for(int x=left;x<right;++x){
-        const float dx=x+0.5f-p.x,dy=y+0.5f-p.y;
+        const float dx=(x+0.5f-p.x)*(flipX?-1.f:1.f),dy=(y+0.5f-p.y)*(flipY?-1.f:1.f);
         Pixel paintColor=brush.color;
         float alpha;
         if(imported){
@@ -191,14 +191,26 @@ void stamp(detail::TiledRaster& target, const Brush& brush, Point p,const Select
         }else paintRun(x0,x1+1);
     }
 }
-void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b,const SelectionMask* selection=nullptr) {
+template<class F> void symmetricPoints(Point p,const StrokeSymmetry* symmetry,F&& visit){
+    visit(p,false,false);
+    if(!symmetry)return;
+    Point x{2*symmetry->axisX-p.x,p.y,p.pressure},y{p.x,2*symmetry->axisY-p.y,p.pressure};
+    bool vx=symmetry->vertical&&x.x!=p.x,hy=symmetry->horizontal&&y.y!=p.y;
+    if(vx)visit(x,true,false);
+    if(hy)visit(y,false,true);
+    if(vx&&hy)visit(Point{x.x,y.y,p.pressure},true,true);
+}
+void stamp(detail::TiledRaster& target,const Brush& brush,Point p,const SelectionMask* selection,const StrokeSymmetry* symmetry){
+    symmetricPoints(p,symmetry,[&](Point q,bool x,bool y){stampOne(target,brush,q,selection,x,y);});
+}
+void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b,const SelectionMask* selection,const StrokeSymmetry* symmetry) {
     float d=std::hypot(b.x-a.x,b.y-a.y);
     if(d==0&&a.pressure==b.pressure)return;
     const float minPressure=std::max(.05f,pressureFactor(mappedPressure(brush,std::min(a.pressure,b.pressure)),brush.sizePressure));
     int steps=std::max(1,static_cast<int>(std::ceil(d/std::max(.75f,brush.size*minPressure*brush.spacing))));
     for(int n=1;n<=steps;++n){
         float t=static_cast<float>(n)/steps;
-        stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t},selection);
+        stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t},selection,symmetry);
     }
 }
 SelectionTransform checkedTransform(SelectionTransform t){
@@ -312,8 +324,8 @@ void rasterize(detail::TiledRaster& target,const Stroke& s){
         }
         return;
     }
-    stamp(target,s.brush,s.points.front(),s.selection.get());
-    for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i],s.selection.get());
+    stamp(target,s.brush,s.points.front(),s.selection.get(),s.symmetry?&*s.symmetry:nullptr);
+    for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i],s.selection.get(),s.symmetry?&*s.symmetry:nullptr);
 }
 Brush checkedBrush(Brush b){
     if (!std::isfinite(b.size)) throw std::invalid_argument("invalid brush size");
@@ -340,6 +352,11 @@ Point checkedPoint(Point p,int width,int height){
 }
 void validate(Stroke& s,int width,int height){
     s.brush=checkedBrush(s.brush);
+    if(s.symmetry){
+        const auto& g=*s.symmetry;
+        if((!g.vertical&&!g.horizontal)||!std::isfinite(g.axisX)||!std::isfinite(g.axisY)||g.axisX<0||g.axisX>width||g.axisY<0||g.axisY>height||
+           s.eraseSelection||s.patch||s.transform||!s.fill.empty())throw std::invalid_argument("invalid stroke symmetry");
+    }
     if(s.selection&&(s.selection->width()!=width||s.selection->height()!=height||!s.selection->pixelCount()))
         throw std::invalid_argument("invalid stroke selection");
     if(s.eraseSelection){
@@ -887,12 +904,14 @@ void Layer::setOpacity(float value){value=unit(value);if(opacity_!=value){opacit
 void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;changed();}}
 void Layer::setBlend(Blend value) noexcept{if(blend_!=value){blend_=value;changed();}}
 void Layer::setVisible(bool value) noexcept{if(visible_!=value){visible_=value;changed();}}
-void Layer::include(const Brush& brush,Point p){
+void Layer::include(const Brush& brush,Point point,const StrokeSymmetry* symmetry){
+    symmetricPoints(point,symmetry,[&](Point p,bool,bool){
     const float radius=(std::max(.5f,brush.size*.5f)+.5f)*tipExtent(brush)+2;
     Rect region{std::max(0,static_cast<int>(std::floor(p.x-radius))),std::max(0,static_cast<int>(std::floor(p.y-radius))),
                 std::min(raster_.width(),static_cast<int>(std::ceil(p.x+radius+1))),
                 std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
-    affected_=unite(affected_,region);
+    if(!region.empty())affected_=unite(affected_,region);
+    });
 }
 void Layer::include(const Stroke& stroke){
     if(stroke.eraseSelection)affected_=unite(affected_,selectionBounds(*stroke.selection));
@@ -902,7 +921,7 @@ void Layer::include(const Stroke& stroke){
         affected_=unite(affected_,mapping.source);
         affected_=unite(affected_,mapping.destination(raster_.width(),raster_.height()));
     }
-    for(auto p:stroke.points)include(stroke.brush,p);
+    for(auto p:stroke.points)include(stroke.brush,p,stroke.symmetry?&*stroke.symmetry:nullptr);
     for(auto run:stroke.fill)affected_=unite(affected_,{run.x0,run.y,run.x1,run.y+1});
 }
 void Layer::setHistoryCacheBudget(std::size_t bytes){
@@ -952,14 +971,14 @@ void Layer::checkSelectionBudget(const SelectionPtr& selection)const{
     if(bytes>maxLayerSelectionCoverage)throw std::length_error("layer selection coverage memory limit");
     if(count+selection->spans().size()>maxLayerFillSpans)throw std::length_error("layer selection history full");
 }
-void Layer::beginStroke(Brush brush,Point point,SelectionPtr selection){
+void Layer::beginStroke(Brush brush,Point point,SelectionPtr selection,std::optional<StrokeSymmetry> symmetry){
     if(active_)throw std::logic_error("stroke already active");
-    Stroke s{brush,{point},{},std::move(selection)};validate(s,raster_.width(),raster_.height());
+    Stroke s{brush,{point},{},std::move(selection)};s.symmetry=symmetry;validate(s,raster_.width(),raster_.height());
     checkSelectionBudget(s.selection);
     std::size_t n=committedPoints_+1;
     if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
     beginDelta();active_=std::move(s);
-    stamp(raster_,active_->brush,active_->points.front(),active_->selection.get());include(active_->brush,active_->points.front());trimHistoryCache();changed();
+    stamp(raster_,active_->brush,active_->points.front(),active_->selection.get(),active_->symmetry?&*active_->symmetry:nullptr);include(active_->brush,active_->points.front(),active_->symmetry?&*active_->symmetry:nullptr);trimHistoryCache();changed();
 }
 void Layer::appendPoint(Point point){appendPoints({&point,1});}
 void Layer::appendPoints(std::span<const Point> points){
@@ -980,7 +999,7 @@ void Layer::appendPoints(std::span<const Point> points){
     for(auto p:points){
         p=checkedPoint(p,raster_.width(),raster_.height());
         if(same(prev,p))continue;
-        samples.push_back(p);segment(raster_,active_->brush,prev,p,active_->selection.get());include(active_->brush,p);prev=p;
+        samples.push_back(p);segment(raster_,active_->brush,prev,p,active_->selection.get(),active_->symmetry?&*active_->symmetry:nullptr);include(active_->brush,p,active_->symmetry?&*active_->symmetry:nullptr);prev=p;
     }
     trimHistoryCache();changed();
 }

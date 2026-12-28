@@ -27,6 +27,14 @@ const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
 enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand, Lasso, TransformMove };
+enum class GuideMode { None, Grid, Horizontal, Vertical, Diagonal45 };
+struct DrawingAssist {
+    GuideMode guide{GuideMode::None};
+    float gridSpacing{32};
+    int stabilization{};
+    bool showGuides{true},verticalSymmetry{},horizontalSymmetry{};
+    float axisX{.5f},axisY{.5f}; // Fractions of native canvas size.
+};
 // Geometric tools produce ordinary editable strokes in native pixel coordinates.
 std::vector<Point> shapePath(PaintTool tool,Point start,Point end);
 
@@ -90,6 +98,8 @@ public:
     bool hasClipboard()const noexcept{return clipboard_.has_value();}
     Rect clipboardBounds()const noexcept;
     // Reject down events outside the artwork, clamp captured motion to it.
+    const DrawingAssist& drawingAssist()const noexcept{return assist_;}
+    void setDrawingAssist(DrawingAssist assist);
     bool beginStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,std::span<const CanvasSample> samples);
@@ -140,6 +150,10 @@ private:
     std::map<std::size_t,Brush> modifiedPresets_;
     std::optional<Brush> imageBrush_,imageDefault_;
     PaintTool paintTool_{PaintTool::Freehand};
+    DrawingAssist assist_;
+    Point guideAnchor_{},filteredPoint_{},lastRaw_{};
+    Point constrain(Point p,Point anchor,bool directional)const;
+    std::optional<StrokeSymmetry> symmetry()const;
     FillOptions fillOptions_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;

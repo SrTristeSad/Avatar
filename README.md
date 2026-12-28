@@ -1,6 +1,6 @@
 # Avatar Studio — 1.6
 
-> **Migração C++ em andamento:** a vigésima terceira etapa do núcleo e interface nativa Win32, com seleção por alfa, bordas graduais, recorte e exclusão está em [engine/README.md](engine/README.md). A versão Lua 1.6 abaixo continua disponível e não foi substituída nesta etapa.
+> **Migração C++ em andamento:** a vigésima quarta etapa do núcleo e interface nativa Win32, com guias de desenho, estabilização de traços e simetria está em [engine/README.md](engine/README.md). A versão Lua 1.6 abaixo continua disponível e não foi substituída nesta etapa.
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 

@@ -287,6 +287,41 @@ void EditorSession::setPaintTool(PaintTool tool){
     if(tool<PaintTool::Freehand||tool>PaintTool::TransformMove)throw std::invalid_argument("invalid paint tool");
     cancelStroke();paintTool_=tool;
 }
+void EditorSession::setDrawingAssist(DrawingAssist a){
+    if(a.guide<GuideMode::None||a.guide>GuideMode::Diagonal45||!std::isfinite(a.gridSpacing)||!std::isfinite(a.axisX)||!std::isfinite(a.axisY))
+        throw std::invalid_argument("invalid drawing assist");
+    a.gridSpacing=std::clamp(a.gridSpacing,4.f,256.f);a.stabilization=std::clamp(a.stabilization,0,100);
+    a.axisX=std::clamp(a.axisX,0.f,1.f);a.axisY=std::clamp(a.axisY,0.f,1.f);
+    cancelStroke();assist_=a;
+}
+std::optional<StrokeSymmetry> EditorSession::symmetry()const{
+    if(!assist_.verticalSymmetry&&!assist_.horizontalSymmetry)return {};
+    float n=static_cast<float>(engine_.canvasSize());
+    return StrokeSymmetry{assist_.verticalSymmetry,assist_.horizontalSymmetry,n*assist_.axisX,n*assist_.axisY};
+}
+Point EditorSession::constrain(Point p,Point anchor,bool directional)const{
+    float n=static_cast<float>(engine_.canvasSize());
+    if(!std::isfinite(p.pressure))throw std::invalid_argument("invalid pressure");
+    p.pressure=std::clamp(p.pressure,0.f,1.f);
+    if(assist_.guide==GuideMode::Grid){
+        p.x=std::clamp(std::round(p.x/assist_.gridSpacing)*assist_.gridSpacing,0.f,n);
+        p.y=std::clamp(std::round(p.y/assist_.gridSpacing)*assist_.gridSpacing,0.f,n);
+    }else if(directional){
+        if(assist_.guide==GuideMode::Horizontal)p.y=anchor.y;
+        else if(assist_.guide==GuideMode::Vertical)p.x=anchor.x;
+        else if(assist_.guide==GuideMode::Diagonal45){
+            float dx=p.x-anchor.x,dy=p.y-anchor.y;
+            int oct=static_cast<int>(std::lround(std::atan2(dy,dx)/.78539816339f));
+            constexpr int xs[]{1,1,0,-1,-1,-1,0,1},ys[]{0,1,1,1,0,-1,-1,-1};
+            int i=(oct+8)%8,x=xs[i],y=ys[i];
+            float t=std::max(0.f,(dx*x+dy*y)/(x*x+y*y));
+            if(x)t=std::min(t,x>0?n-anchor.x:anchor.x);
+            if(y)t=std::min(t,y>0?n-anchor.y:anchor.y);
+            p.x=anchor.x+t*x;p.y=anchor.y+t*y;
+        }
+    }
+    return p;
+}
 std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return {};
     if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
@@ -300,11 +335,13 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     auto p=point(viewport,x,y,pressure);
     if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill||paintTool_==PaintTool::MagicWand)return false;
     if(paintTool_==PaintTool::TransformMove)return beginTransformDrag(viewport,x,y);
+    if(!selecting)p=constrain(p,p,false);
     if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};return true;
     }
-    auto& target=layer();target.beginStroke(brush_,p,selection_);strokeLayer_=&target;
+    auto& target=layer();target.beginStroke(brush_,p,selection_,symmetry());strokeLayer_=&target;
+    guideAnchor_=filteredPoint_=lastRaw_=p;
     return true;
 }
 Point EditorSession::transformPoint(Rect viewport,int x,int y)const{
@@ -366,9 +403,13 @@ void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
                 t.dy=std::clamp(t.dy+std::round(shape.end.y-shape.start.y),-8192.f,8192.f);
             }
             shape.currentTransform=t;
-        }else{shape.end=point(viewport,x,y,pressure);if(paintTool_==PaintTool::Lasso)appendLasso(shape.end);}
+        }else{
+            shape.end=point(viewport,x,y,pressure);
+            if(paintTool_==PaintTool::Lasso)appendLasso(shape.end);
+            else if(paintTool_!=PaintTool::SelectRectangle)shape.end=constrain(shape.end,shape.start,paintTool_==PaintTool::Line);
+        }
     }
-    else if(strokeLayer_)strokeLayer_->appendPoint(point(viewport,x,y,pressure));
+    else if(strokeLayer_){CanvasSample sample{x,y,pressure};appendStroke(viewport,std::span<const CanvasSample>(&sample,1));}
 }
 void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> samples){
     if(viewport.empty()||samples.empty())return;
@@ -376,8 +417,15 @@ void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> sam
     if(pendingShape_){auto sample=samples.back();appendStroke(viewport,sample.x,sample.y,sample.pressure);return;}
     if(!strokeLayer_)return;
     std::vector<Point> points;points.reserve(samples.size());
-    for(auto sample:samples)points.push_back(point(viewport,sample.x,sample.y,sample.pressure));
-    strokeLayer_->appendPoints(points);
+    Point filtered=filteredPoint_,raw=lastRaw_;
+    const float gain=1.f/(1.f+assist_.stabilization*.1f);
+    for(auto sample:samples){
+        raw=constrain(point(viewport,sample.x,sample.y,sample.pressure),guideAnchor_,true);
+        filtered=assist_.stabilization?Point{filtered.x+(raw.x-filtered.x)*gain,filtered.y+(raw.y-filtered.y)*gain,filtered.pressure+(raw.pressure-filtered.pressure)*gain}:raw;
+        // Grid snapping must remain exact; directional guides project every filtered sample.
+        points.push_back(constrain(filtered,guideAnchor_,true));
+    }
+    strokeLayer_->appendPoints(points);filteredPoint_=filtered;lastRaw_=raw;
 }
 void EditorSession::endStroke(){
     if(pendingShape_){
@@ -396,9 +444,9 @@ void EditorSession::endStroke(){
             pendingShape_.reset();
         }else{
             auto points=shapePreview();
-            layer().paint({pendingShape_->brush,std::move(points),{},pendingShape_->selection});pendingShape_.reset();markDirty();
+            Stroke stroke{pendingShape_->brush,std::move(points),{},pendingShape_->selection};stroke.symmetry=symmetry();layer().paint(std::move(stroke));pendingShape_.reset();markDirty();
         }
-    }else if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
+    }else if(strokeLayer_){if(assist_.stabilization)strokeLayer_->appendPoint(lastRaw_);strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
 }
 void EditorSession::cancelStroke(){
     pendingShape_.reset();lassoPath_.clear();

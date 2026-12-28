@@ -145,7 +145,8 @@ struct RasterPatch {
     std::shared_ptr<const Image> image;
     int x{},y{};
 };
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; bool eraseSelection{}; };
+struct StrokeSymmetry { bool vertical{},horizontal{}; float axisX{},axisY{}; };
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; bool eraseSelection{}; std::optional<StrokeSymmetry> symmetry{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -221,7 +222,7 @@ public:
 
     // Each call is one undoable stroke. Source pixels stay untouched.
     void paint(Stroke stroke);
-    void beginStroke(Brush brush,Point point,SelectionPtr selection={});
+    void beginStroke(Brush brush,Point point,SelectionPtr selection={},std::optional<StrokeSymmetry> symmetry={});
     void appendPoint(Point point);
     void appendPoints(std::span<const Point> points);
     void endStroke();
@@ -263,7 +264,7 @@ private:
     void discardRedoDeltas(std::size_t index);
     void trimHistoryCache();
     struct CachedDelta{detail::TiledRaster::Delta delta;Rect before,after;};
-    void include(const Brush& brush,Point point);
+    void include(const Brush& brush,Point point,const StrokeSymmetry* symmetry=nullptr);
     void include(const Stroke& stroke);
     void checkSelectionBudget(const SelectionPtr& selection)const;
     void checkPatchBudget(const std::optional<RasterPatch>& patch)const;

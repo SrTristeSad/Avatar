@@ -366,6 +366,39 @@ int main(){
     e.open(path);CHECK(!e.dirty()&&e.engine().mode()==Mode::Portrait&&e.engine().render().pixels()==saved.pixels());
     CHECK(e.eyeStyle(EyeSide::Right)==28&&e.engine().state().eyes.heterochromia&&e.engine().state().eyes.pupil==.75f);
     CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add&&e.layerBlur()==.22f&&e.layerVisible());e.select(0);CHECK(!e.canPaint());
+    // Guide coordinates, stabilization, and a symmetric stroke roundtrip.
+    EditorSession assisted(t.path,size),batchAssist(t.path,size);
+    Rect nativeView{0,0,size,size};
+    DrawingAssist assist;assist.guide=GuideMode::Grid;assist.gridSpacing=16;
+    assisted.setDrawingAssist(assist);assisted.setPaintTool(PaintTool::Line);
+    CHECK(assisted.beginStroke(nativeView,13,21));assisted.appendStroke(nativeView,71,39);
+    auto gridPath=assisted.shapePreview();CHECK(gridPath.front().x==16&&gridPath.front().y==16&&gridPath.back().x==64&&gridPath.back().y==32);
+    assisted.cancelStroke();CHECK(!assisted.dirty());
+    assist.guide=GuideMode::Horizontal;assisted.setDrawingAssist(assist);
+    CHECK(assisted.beginStroke(nativeView,10,20));assisted.appendStroke(nativeView,60,60);
+    CHECK(assisted.shapePreview().back().y==20);assisted.cancelStroke();
+    assist.guide=GuideMode::Diagonal45;assisted.setDrawingAssist(assist);
+    CHECK(assisted.beginStroke(nativeView,10,20));assisted.appendStroke(nativeView,60,60);
+    auto diagonal=assisted.shapePreview().back();CHECK(diagonal.x-10==diagonal.y-20);assisted.cancelStroke();
+    assist.guide=GuideMode::None;assist.stabilization=70;assist.verticalSymmetry=true;assist.horizontalSymmetry=true;
+    assisted.setPaintTool(PaintTool::Freehand);assisted.setDrawingAssist(assist);batchAssist.setDrawingAssist(assist);
+    CHECK(assisted.beginStroke(nativeView,15,15)&&batchAssist.beginStroke(nativeView,15,15));
+    std::array<CanvasSample,3> assistedSamples{{{20,20,.6f},{25,34,.8f},{35,42,1}}};
+    for(auto q:assistedSamples)assisted.appendStroke(nativeView,q.x,q.y,q.pressure);
+    batchAssist.appendStroke(nativeView,assistedSamples);assisted.endStroke();batchAssist.endStroke();
+    auto& assistedLayer=assisted.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    const auto& batchLayer=batchAssist.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    const auto& assistedStroke=assistedLayer.strokes().front();
+    CHECK(assistedStroke.symmetry&&assistedStroke.points.size()==5&&assistedStroke.points.back().x==35&&assistedStroke.points[1].x<20);
+    CHECK(assistedLayer.raster().pixels()==batchLayer.raster().pixels());
+    // Format selection must not downgrade when a later ordinary stroke exists.
+    assist.verticalSymmetry=assist.horizontalSymmetry=false;assist.stabilization=0;assisted.setDrawingAssist(assist);
+    CHECK(assisted.beginStroke(nativeView,5,5));assisted.endStroke();
+    auto assistFile=t.path/"assist.avatar";assisted.save(assistFile);
+    {std::ifstream in(assistFile);std::string line;bool v10=false;while(std::getline(in,line))if(line=="format=avatar-native-10")v10=true;CHECK(v10);}
+    EditorSession assistReload(t.path,size);assistReload.open(assistFile);
+    auto& reloadedAssist=assistReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    CHECK(reloadedAssist.raster().pixels()==assistedLayer.raster().pixels()&&reloadedAssist.strokes().front().symmetry->axisX==64);
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
     std::cout<<"Native editor controller: fill, geometric tools, eyedropper, batched input and project persistence passed\n";
 }

@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 23, 0.23.0)
+# Avatar Studio Native — núcleo C++ (etapa 24, 0.24.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -896,10 +896,29 @@ com uma mesa digitalizadora e driver Windows Ink.
   transformação, histórico e reabertura v9 junto de recortes PNG e
   formatos anteriores; rejeitam cobertura de tamanho inválido.
 
+## Etapa 24 — Guias, estabilização e simetria
+- Painel Win32 **Guias / simetria**: grade magnética de 4–256 pixels,
+  guias horizontal, vertical e quantização angular em 45 graus, estabilização
+  ajustável de 0–100 e dois eixos de espelhamento independentes e deslocáveis.
+  A grade pode ser aplicada também às formas; as guias direcionais afetam
+  pincel livre e linha. Grade e eixos são sobreposições de tela, não exportadas.
+- O filtro causal suaviza posição e pressão de amostras consecutivas, inclusive
+  lotes de caneta; ao finalizar, alcança o último ponto guiado. As configurações
+  são de sessão, e os pontos corrigidos ficam gravados na história.
+- O motor reflete cada carimbo, incluindo a orientação do pincel PNG, até quatro
+  instâncias; seleção e composição operam nas coordenadas de destino. Carimbos
+  exatamente sobre um eixo não são duplicados. Texturas continuam ancoradas
+  à tela e carimbos próximos ao eixo podem se sobrepor. A simetria atua sobre
+  pincéis, borracha, formas e estampas, não sobre preenchimento ou seleção.
+- Histórico único por traço e limites afetados abrangem os reflexos. O formato
+  avatar-native-10 registra os eixos de cada traço simétrico e mantém leitura
+  dos formatos anteriores; salva a menor versão suficiente.
+- A prévia raster dos traços livres já inclui os reflexos; a prévia de contorno
+  geométrica mostra a forma principal e os reflexos são pintados ao concluir.
+
 ## Próximas migrações
 
-1. Guias de desenho, estabilização de traços e simetria para pintura
-   em roupas e demais partes do avatar.
+1. Gradientes, ferramentas para estampar padrões e editar acabamentos das roupas.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -909,4 +928,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 22 passou no CI; a etapa 23 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 23 passou no CI; a etapa 24 requer nova compilação e validação visual.

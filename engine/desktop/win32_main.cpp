@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -210,7 +210,7 @@ struct App{
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
         combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte",L"Guias / simetria"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -279,6 +279,17 @@ struct App{
         label(27,12,379,308,L"Somente a pintura do canal selecionado.");
         label(27,12,404,308,L"Azul indica a cobertura da seleção.");
         label(27,12,429,308,L"Os PNGs originais não serão alterados.");
+        combo(GuideModeBox,28,12,171,308);
+        for(auto t:{L"Livre",L"Grade magnética",L"Horizontal",L"Vertical",L"Ângulos de 45°"})item(GuideModeBox,t);
+        slider(GuideStabilize,28,206,L"Estabilização do traço (0–100)",100);
+        slider(GuideGrid,28,255,L"Espaçamento da grade (4–256 px)",252);
+        button(GuideVertical,28,12,302,150,L"Espelho vertical",BS_AUTOCHECKBOX);
+        button(GuideHorizontal,28,170,302,150,L"Espelho horizontal",BS_AUTOCHECKBOX);
+        slider(GuideAxisX,28,335,L"Posição do eixo vertical",100);
+        slider(GuideAxisY,28,381,L"Posição do eixo horizontal",100);
+        button(GuideVisible,28,12,428,150,L"Exibir guias",BS_AUTOCHECKBOX);
+        button(GuideReset,28,170,428,150,L"Restaurar guias");
+        label(28,12,464,308,L"Guias não aparecem na exportação.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -497,7 +508,14 @@ struct App{
         setText(ClipboardInfo,session->hasClipboard()?L"Pintura copiada: "+std::to_wstring(b.width())+L" × "+std::to_wstring(b.height())+L" px":L"Área de transferência vazia");
         syncTransform();
     }
+    void syncAssist(){
+        const auto& a=session->drawingAssist();
+        choose(GuideModeBox,static_cast<int>(a.guide));slide(GuideGrid,int(a.gridSpacing)-4);
+        slide(GuideStabilize,a.stabilization);check(GuideVertical,a.verticalSymmetry);check(GuideHorizontal,a.horizontalSymmetry);
+        slide(GuideAxisX,int(std::lround(a.axisX*100)));slide(GuideAxisY,int(std::lround(a.axisY*100)));check(GuideVisible,a.showGuides);
+    }
     void syncPaint(){
+        syncAssist();
         choose(PaintToolBox,static_cast<int>(session->paintTool()));
         choose(PaintCategoryBox,static_cast<int>(session->category())-1);
         choose(ChannelBox,static_cast<int>(session->channel()));
@@ -643,6 +661,28 @@ struct App{
         }
         flush();RestoreDC(dc,saved);DeleteObject(pen);
     }
+    void drawAssist(HDC dc,Rect view){
+        const auto& a=session->drawingAssist();if(tab!=2||!a.showGuides)return;
+        int saved=SaveDC(dc);if(!saved)return;
+        IntersectClipRect(dc,view.x0,view.y0,view.x1,view.y1);SetBkMode(dc,TRANSPARENT);
+        auto line=[&](int x1,int y1,int x2,int y2){MoveToEx(dc,x1,y1,nullptr);LineTo(dc,x2,y2);};
+        HPEN grid=CreatePen(PS_DOT,1,RGB(100,145,165)),axes=CreatePen(PS_DASH,1,RGB(235,165,60));
+        if(grid&&a.guide==GuideMode::Grid){
+            SelectObject(dc,grid);
+            float n=static_cast<float>(session->engine().canvasSize()),scale=view.width()/n;
+            if(a.gridSpacing*scale>=5)for(float p=a.gridSpacing;p<n;p+=a.gridSpacing){
+                int offset=static_cast<int>(std::lround(p*scale));
+                line(view.x0+offset,view.y0,view.x0+offset,view.y1);
+                line(view.x0,view.y0+offset,view.x1,view.y0+offset);
+            }
+        }
+        if(axes){
+            SelectObject(dc,axes);
+            if(a.verticalSymmetry){int x=view.x0+static_cast<int>(std::lround(a.axisX*view.width()));line(x,view.y0,x,view.y1);}
+            if(a.horizontalSymmetry){int y=view.y0+static_cast<int>(std::lround(a.axisY*view.height()));line(view.x0,y,view.x1,y);}
+        }
+        RestoreDC(dc,saved);if(grid)DeleteObject(grid);if(axes)DeleteObject(axes);
+    }
     void paintCanvas(){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(canvas,&ps);
         RECT client{};GetClientRect(canvas,&client);FillRect(dc,&client,bgBrush);
@@ -657,6 +697,7 @@ struct App{
             SetBkMode(dc,TRANSPARENT);SetTextColor(dc,foreground);
             DrawTextW(dc,L"Selecione a pasta de artes",-1,&frame,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }
+        drawAssist(dc,view);
         auto t=displayedTransform();
         if(!t||!hasTransform(*t))drawSelection(dc,view);
         bool transformGuide=t.has_value();
@@ -719,8 +760,9 @@ struct App{
                     if(session->paintTool()==PaintTool::Fill)paintPanel=3;
                     else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand||session->paintTool()==PaintTool::Lasso)paintPanel=4;
                     else if(session->paintTool()==PaintTool::TransformMove)paintPanel=5;
-                    else if(paintPanel>=3)paintPanel=0;
+                    else if(paintPanel>=3&&paintPanel!=8)paintPanel=0;
                     resetTransformSettings();choose(PaintPanel,paintPanel);layout();syncPaint();requestFrame();return;
+                case GuideModeBox:{auto a=session->drawingAssist();a.guide=static_cast<GuideMode>(n);session->setDrawingAssist(a);InvalidateRect(canvas,nullptr,FALSE);return;}
                 case PaintPanel:session->cancelStroke();paintPanel=n;resetTransformSettings();if(n==5)session->setPaintTool(PaintTool::TransformMove);layout();syncPaint();requestFrame();return;
                 case TransformSamplingBox:transformSettings.sampling=n==0?TransformSampling::Bilinear:TransformSampling::Nearest;requestFrame();return;
                 case SelectionModeBox:session->setSelectionMode(static_cast<SelectionMode>(n));return;
@@ -743,6 +785,14 @@ struct App{
         }
         if(notification!=BN_CLICKED)return;
         switch(id){
+            case GuideVertical:case GuideHorizontal:case GuideVisible:case GuideReset:{
+                auto a=session->drawingAssist();
+                if(id==GuideReset)a=DrawingAssist{};
+                else if(id==GuideVertical)a.verticalSymmetry=checked(id);
+                else if(id==GuideHorizontal)a.horizontalSymmetry=checked(id);
+                else a.showGuides=checked(id);
+                session->setDrawingAssist(a);syncAssist();InvalidateRect(canvas,nullptr,FALSE);return;
+            }
             case ResetView:view.reset();InvalidateRect(canvas,nullptr,FALSE);break;
             case GalleryPrev:--galleryPage;refreshGallery();return;
             case GalleryNext:++galleryPage;refreshGallery();return;
@@ -854,6 +904,14 @@ struct App{
         int id=GetDlgCtrlID(sliderWindow);int n=slideValue(id);float value=n/100.f;
         auto& e=session->engine();auto& f=e.effects();
         switch(id){
+            case GuideStabilize:case GuideGrid:case GuideAxisX:case GuideAxisY:{
+                if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
+                auto a=session->drawingAssist();
+                if(id==GuideStabilize)a.stabilization=n;
+                else if(id==GuideGrid)a.gridSpacing=static_cast<float>(n+4);
+                else if(id==GuideAxisX)a.axisX=value;else a.axisY=value;
+                session->setDrawingAssist(a);InvalidateRect(canvas,nullptr,FALSE);return;
+            }
             case Strength:f.strength=value;break;case Cel:f.cel=value;break;case Gloss:f.gloss=value;break;
             case Cast:f.castStrength=value;break;case Angle:f.angle=static_cast<float>(n);break;
             case Volume:f.volume=value;break;case Blush:f.blush=value;break;

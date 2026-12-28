@@ -203,7 +203,8 @@ void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b,cons
 SelectionTransform checkedTransform(SelectionTransform t){
     if(!std::isfinite(t.dx)||!std::isfinite(t.dy)||!std::isfinite(t.angle)||
        !std::isfinite(t.scaleX)||!std::isfinite(t.scaleY)||std::abs(t.dx)>8192||std::abs(t.dy)>8192||
-       t.scaleX<.1f||t.scaleX>4||t.scaleY<.1f||t.scaleY>4)throw std::invalid_argument("invalid selection transform");
+       t.scaleX<.1f||t.scaleX>4||t.scaleY<.1f||t.scaleY>4||
+       (t.sampling!=TransformSampling::Nearest&&t.sampling!=TransformSampling::Bilinear))throw std::invalid_argument("invalid selection transform");
     t.angle=std::fmod(t.angle,360.f);return t;
 }
 struct TransformMap{
@@ -218,13 +219,31 @@ struct TransformMap{
         x=(x-cx)*t.scaleX;y=(y-cy)*t.scaleY;
         return {static_cast<float>(cx+t.dx+x*c-y*s),static_cast<float>(cy+t.dy+x*s+y*c),1};
     }
-    std::pair<int,int> inverse(int x,int y)const{
+    std::pair<double,double> inversePosition(int x,int y)const{
         double u=x+.5-cx-t.dx,v=y+.5-cy-t.dy;
-        return {static_cast<int>(std::floor(cx+(u*c+v*s)/t.scaleX)),static_cast<int>(std::floor(cy+(-u*s+v*c)/t.scaleY))};
+        return {cx+(u*c+v*s)/t.scaleX,cy+(-u*s+v*c)/t.scaleY};
+    }
+    std::pair<int,int> inverse(int x,int y)const{
+        auto [sx,sy]=inversePosition(x,y);
+        return {static_cast<int>(std::floor(sx)),static_cast<int>(std::floor(sy))};
+    }
+    bool integerTranslation()const{
+        return t.angle==0&&t.scaleX==1&&t.scaleY==1&&std::floor(t.dx)==t.dx&&std::floor(t.dy)==t.dy;
+    }
+    template<class F> void bilinear(int x,int y,F sample)const{
+        auto [sx,sy]=inversePosition(x,y);sx-=.5;sy-=.5;
+        const int ix=static_cast<int>(std::floor(sx)),iy=static_cast<int>(std::floor(sy));
+        const double fx=sx-ix,fy=sy-iy;
+        for(int j=0;j<2;++j)for(int i=0;i<2;++i){
+            double w=(i?fx:1-fx)*(j?fy:1-fy);
+            if(w>1e-9)sample(ix+i,iy+j,w);
+        }
     }
     Rect destination(int w,int h)const{
         if(source.empty())return {};
-        auto a=forward(source.x0,source.y0),b=forward(source.x1,source.y0),d=forward(source.x0,source.y1),e=forward(source.x1,source.y1);
+        double pad=t.sampling==TransformSampling::Bilinear&&!integerTranslation()?.5:0;
+        auto a=forward(source.x0-pad,source.y0-pad),b=forward(source.x1+pad,source.y0-pad),
+             d=forward(source.x0-pad,source.y1+pad),e=forward(source.x1+pad,source.y1+pad);
         return {std::clamp(static_cast<int>(std::floor(std::min({a.x,b.x,d.x,e.x}))),0,w),
                 std::clamp(static_cast<int>(std::floor(std::min({a.y,b.y,d.y,e.y}))),0,h),
                 std::clamp(static_cast<int>(std::ceil(std::max({a.x,b.x,d.x,e.x}))),0,w),
@@ -240,8 +259,18 @@ void rasterizeTransform(detail::TiledRaster& target,const Stroke& stroke){
     for(auto run:selected.spans())for(int x=run.x0;x<run.x1;++x)cut.at(x-bounds.x0,run.y-bounds.y0)=target.at(x,run.y);
     for(auto run:selected.spans())for(int x=run.x0;x<run.x1;++x)target.set(x,run.y,{});
     for(auto run:destination->spans())for(int x=run.x0;x<run.x1;++x){
-        auto [sx,sy]=map.inverse(x,run.y);
-        auto p=cut.at(sx-bounds.x0,sy-bounds.y0);
+        Pixel p{};
+        if(map.t.sampling==TransformSampling::Bilinear&&!map.integerTranslation()){
+            double a=0,r=0,g=0,b=0;
+            map.bilinear(x,run.y,[&](int sx,int sy,double weight){
+                if(sx<bounds.x0||sx>=bounds.x1||sy<bounds.y0||sy>=bounds.y1)return;
+                auto v=cut.at(sx-bounds.x0,sy-bounds.y0);double w=weight*f(v.a);
+                a+=w;r+=w*f(v.r);g+=w*f(v.g);b+=w*f(v.b);
+            });
+            if(a>0)p={byte(static_cast<float>(r/a)),byte(static_cast<float>(g/a)),byte(static_cast<float>(b/a)),byte(static_cast<float>(a))};
+        }else{
+            auto [sx,sy]=map.inverse(x,run.y);p=cut.at(sx-bounds.x0,sy-bounds.y0);
+        }
         if(p.a)target.set(x,run.y,over(target.at(x,run.y),p,1));
     }
 }
@@ -636,7 +665,20 @@ SelectionPtr polygonSelection(int w,int h,std::span<const Point> polygon){
 SelectionPtr transformedSelection(const SelectionMask& mask,SelectionTransform t){
     TransformMap mapping(mask,t);auto area=mapping.destination(mask.width(),mask.height());
     std::vector<FillSpan> runs;
-    auto contains=[&](int x,int y){auto [sx,sy]=mapping.inverse(x,y);return mask.contains(sx,sy);};
+    // Integer moves preserve exact pixels and run lengths, without scanning the canvas.
+    if(mapping.integerTranslation()){
+        int dx=static_cast<int>(mapping.t.dx),dy=static_cast<int>(mapping.t.dy);
+        for(auto run:mask.spans()){
+            int y=run.y+dy,x0=std::max(0,run.x0+dx),x1=std::min(mask.width(),run.x1+dx);
+            if(y>=0&&y<mask.height()&&x0<x1)runs.push_back({y,x0,x1});
+        }
+        return std::make_shared<SelectionMask>(mask.width(),mask.height(),std::move(runs));
+    }
+    auto contains=[&](int x,int y){
+        if(mapping.t.sampling==TransformSampling::Nearest){auto [sx,sy]=mapping.inverse(x,y);return mask.contains(sx,sy);}
+        double coverage=0;mapping.bilinear(x,y,[&](int sx,int sy,double weight){if(mask.contains(sx,sy))coverage+=weight;});
+        return coverage>=.5/255;
+    };
     for(int y=area.y0;y<area.y1;++y)for(int x=area.x0;x<area.x1;){
         if(!contains(x,y)){++x;continue;}
         int start=x++;while(x<area.x1&&contains(x,y))++x;
@@ -649,6 +691,24 @@ std::vector<Point> transformOutline(const SelectionMask& mask,SelectionTransform
     TransformMap m(mask,t);auto b=m.source;if(b.empty())return {};
     auto a=m.forward(b.x0,b.y0);
     return {a,m.forward(b.x1,b.y0),m.forward(b.x1,b.y1),m.forward(b.x0,b.y1),a};
+}
+SelectionTransform dragTransformHandle(const SelectionMask& mask,SelectionTransform initial,TransformHandle handle,Point start,Point current){
+    TransformMap m(mask,initial);auto t=m.t;
+    if(m.source.empty()||!std::isfinite(start.x)||!std::isfinite(start.y)||!std::isfinite(current.x)||!std::isfinite(current.y))
+        throw std::invalid_argument("invalid transform handle");
+    if(handle==TransformHandle::Rotate){
+        auto angle=[&](Point p){return std::atan2(p.y-m.cy-t.dy,p.x-m.cx-t.dx);};
+        if(std::hypot(current.x-m.cx-t.dx,current.y-m.cy-t.dy)>.01)
+            t.angle=static_cast<float>(std::remainder(t.angle+(angle(current)-angle(start))*180/3.14159265358979323846,360.0));
+    }else{
+        if(handle<TransformHandle::TopLeft||handle>TransformHandle::BottomLeft)throw std::invalid_argument("invalid transform handle");
+        double dx=current.x-start.x,dy=current.y-start.y;
+        double signX=(handle==TransformHandle::TopLeft||handle==TransformHandle::BottomLeft)?-1:1;
+        double signY=(handle==TransformHandle::TopLeft||handle==TransformHandle::TopRight)?-1:1;
+        t.scaleX=static_cast<float>(std::clamp(t.scaleX+signX*(dx*m.c+dy*m.s)*2/m.source.width(),.1,4.));
+        t.scaleY=static_cast<float>(std::clamp(t.scaleY+signY*(-dx*m.s+dy*m.c)*2/m.source.height(),.1,4.));
+    }
+    return t;
 }
 Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){changed();}
 const Image& Layer::raster()const{return raster_.snapshot();}
@@ -785,6 +845,19 @@ bool Layer::transformSelection(SelectionPtr selection,SelectionTransform transfo
     if(!painted)return false;
     Stroke operation;operation.selection=std::move(selection);operation.transform=transform;
     paint(std::move(operation));return true;
+}
+Image Layer::previewTransform(SelectionPtr selection,SelectionTransform transform,const std::function<Image()>& render){
+    if(active_)throw std::logic_error("stroke active");
+    if(!selection||!selection->pixelCount())return render();
+    Stroke operation;operation.selection=std::move(selection);operation.transform=transform;
+    validate(operation,raster_.width(),raster_.height());
+    // Sparse blocks are shared copy-on-write; no history or redo entries are touched.
+    auto original=raster_;auto before=affected_;
+    try{
+        rasterize(raster_,operation);include(operation);changed();
+        auto image=render();
+        raster_=std::move(original);affected_=before;changed();return image;
+    }catch(...){raster_=std::move(original);affected_=before;changed();throw;}
 }
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");

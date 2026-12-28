@@ -144,7 +144,9 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0){
     const auto& b=stroke.brush;
     if(stroke.transform){
         const auto& t=*stroke.transform;
-        return "transform,"+value(selectionId)+","+value(t.dx)+","+value(t.dy)+","+value(t.angle)+","+value(t.scaleX)+","+value(t.scaleY);
+        auto result="transform,"+value(selectionId)+","+value(t.dx)+","+value(t.dy)+","+value(t.angle)+","+value(t.scaleX)+","+value(t.scaleY);
+        if(t.sampling==TransformSampling::Bilinear)result+=",1";
+        return result;
     }
     if(!stroke.fill.empty()){
         std::string s="fill,"+color(b.color)+","+value(b.flow)+","+value(b.erase);
@@ -162,10 +164,14 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0){
 Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr){
     if(s.starts_with("transform,")){
         if(legacy||version<6||!selections)throw std::runtime_error("unexpected transform operation");
-        auto h=split(s,',');if(h.size()!=7)throw std::runtime_error("invalid transform header");
+        auto h=split(s,',');if(h.size()!=7&&!(version>=7&&h.size()==8))throw std::runtime_error("invalid transform header");
         int id=number<int>(h[1]);if(id<=0||!selections->contains(id))throw std::runtime_error("missing transform selection");
         Stroke result;result.selection=selections->at(id);
         result.transform=SelectionTransform{number<float>(h[2]),number<float>(h[3]),number<float>(h[4]),number<float>(h[5]),number<float>(h[6])};
+        if(h.size()==8){
+            if(number<int>(h[7])!=1)throw std::runtime_error("invalid transform sampling");
+            result.transform->sampling=TransformSampling::Bilinear;
+        }
         return result;
     }
     if(s.starts_with("fill,")){
@@ -363,9 +369,10 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                if(stroke.transform)r["format"]="avatar-native-6";
-                else if(stroke.selection&&r["format"]!="avatar-native-6")r["format"]="avatar-native-5";
-                else if(!stroke.fill.empty()&&r["format"]!="avatar-native-5"&&r["format"]!="avatar-native-6")r["format"]="avatar-native-4";
+                if(stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear)r["format"]="avatar-native-7";
+                else if(stroke.transform&&r["format"]<"avatar-native-6")r["format"]="avatar-native-6";
+                else if(stroke.selection&&r["format"]<"avatar-native-5")r["format"]="avatar-native-5";
+                else if(!stroke.fill.empty()&&r["format"]<"avatar-native-4")r["format"]="avatar-native-4";
                 r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image),selectionId(stroke.selection));
             }
         }
@@ -381,8 +388,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6")){
-        const int version=*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7")){
+        const int version=*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){

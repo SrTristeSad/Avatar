@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -119,7 +120,13 @@ SelectionPtr combineSelection(SelectionPtr current,SelectionPtr incoming,Selecti
 SelectionPtr invertSelection(const SelectionMask& mask);
 SelectionPtr polygonSelection(int width,int height,std::span<const Point> polygon);
 Rect selectionBounds(const SelectionMask& mask)noexcept;
-struct SelectionTransform { float dx{},dy{},angle{},scaleX{1},scaleY{1}; };
+enum class TransformSampling { Nearest, Bilinear };
+struct SelectionTransform {
+    float dx{},dy{},angle{},scaleX{1},scaleY{1};
+    TransformSampling sampling{TransformSampling::Nearest};
+};
+enum class TransformHandle { TopLeft, TopRight, BottomRight, BottomLeft, Rotate };
+SelectionTransform dragTransformHandle(const SelectionMask& mask,SelectionTransform initial,TransformHandle handle,Point start,Point current);
 SelectionPtr transformedSelection(const SelectionMask& mask,SelectionTransform transform);
 std::vector<Point> transformOutline(const SelectionMask& mask,SelectionTransform transform);
 struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; };
@@ -207,6 +214,9 @@ public:
     bool undo();
     bool redo();
     bool transformSelection(SelectionPtr selection,SelectionTransform transform);
+    // Synchronous, temporary raster substitution. The render callback must be read-only;
+    // committed history and pixels are restored even if rendering throws.
+    Image previewTransform(SelectionPtr selection,SelectionTransform transform,const std::function<Image()>& render);
     bool canUndo() const noexcept{return !history_.empty();}
     bool canRedo() const noexcept{return !redo_.empty();}
     // Cache only changes to blocks; eviction never removes editable strokes.

@@ -242,8 +242,7 @@ void EditorSession::setPaintTool(PaintTool tool){
 std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return {};
     if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
-    if(paintTool_==PaintTool::TransformMove)return transformOutline(*pendingShape_->selection,
-        {std::round(pendingShape_->end.x-pendingShape_->start.x),std::round(pendingShape_->end.y-pendingShape_->start.y)});
+    if(pendingShape_->currentTransform)return transformOutline(*pendingShape_->selection,*pendingShape_->currentTransform);
     return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_,pendingShape_->start,pendingShape_->end);
 }
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
@@ -252,13 +251,45 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(!selecting&&(!layerVisible()||(selection_&&!selection_->pixelCount())))return false;
     auto p=point(viewport,x,y,pressure);
     if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill||paintTool_==PaintTool::MagicWand)return false;
-    if(paintTool_==PaintTool::TransformMove&&(!selection_||!selection_->contains(static_cast<int>(p.x),static_cast<int>(p.y))))return false;
+    if(paintTool_==PaintTool::TransformMove)return beginTransformDrag(viewport,x,y);
     if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};return true;
     }
     auto& target=layer();target.beginStroke(brush_,p,selection_);strokeLayer_=&target;
     return true;
+}
+Point EditorSession::transformPoint(Rect viewport,int x,int y)const{
+    if(viewport.empty())throw std::invalid_argument("empty canvas viewport");
+    auto coord=[&](int p,int origin,int extent){
+        return static_cast<float>(std::clamp((static_cast<double>(p)-origin)*engine_.canvasSize()/extent,-8192.,16384.));
+    };
+    return {coord(x,viewport.x0,viewport.width()),coord(y,viewport.y0,viewport.height()),1};
+}
+std::optional<SelectionTransform> EditorSession::pendingSelectionTransform()const noexcept{
+    return pendingShape_?pendingShape_->currentTransform:std::nullopt;
+}
+bool EditorSession::beginTransformDrag(Rect viewport,int x,int y,SelectionTransform initial,std::optional<TransformHandle> handle){
+    if(strokeActive()||paintTool_!=PaintTool::TransformMove||!canPaint()||!layerVisible()||
+       !selection_||!selection_->pixelCount()||viewport.empty())return false;
+    auto p=transformPoint(viewport,x,y);
+    if(!handle){
+        // Test the original mask at the inverse transformed click, including staged slider settings.
+        auto outline=transformOutline(*selection_,initial);
+        auto a=outline[0],b=outline[1],d=outline[3];auto bounds=selectionBounds(*selection_);
+        double ux=b.x-a.x,uy=b.y-a.y,vx=d.x-a.x,vy=d.y-a.y;
+        double u=((p.x-a.x)*ux+(p.y-a.y)*uy)/(ux*ux+uy*uy);
+        double v=((p.x-a.x)*vx+(p.y-a.y)*vy)/(vx*vx+vy*vy);
+        if(u<0||u>=1||v<0||v>=1||!selection_->contains(bounds.x0+static_cast<int>(u*bounds.width()),bounds.y0+static_cast<int>(v*bounds.height())))return false;
+    }else{(void)dragTransformHandle(*selection_,initial,*handle,p,p);}
+    pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_,initial,initial,handle};return true;
+}
+Image EditorSession::renderTransformPreview(int size,SelectionTransform transform){
+    if(!canPaint()||!layerVisible()||!selection_||!selection_->pixelCount()||!existingLayer()||strokeLayer_)
+        return engine_.renderPreview(size);
+    if(transform.dx==0&&transform.dy==0&&transform.angle==0&&transform.scaleX==1&&transform.scaleY==1)
+        return engine_.renderPreview(size);
+    return layer().previewTransform(selection_,transform,[&]{return engine_.renderPreview(size);});
 }
 void EditorSession::appendLasso(Point p){
     if(!lassoPath_.empty()&&std::hypot(p.x-lassoPath_.back().x,p.y-lassoPath_.back().y)<.5f)return;
@@ -277,13 +308,24 @@ bool EditorSession::transformCurrentSelection(SelectionTransform transform){
 }
 void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
     if(viewport.empty())return;
-    if(pendingShape_){pendingShape_->end=point(viewport,x,y,pressure);if(paintTool_==PaintTool::Lasso)appendLasso(pendingShape_->end);}
+    if(pendingShape_){
+        auto& shape=*pendingShape_;
+        if(shape.initialTransform){
+            shape.end=transformPoint(viewport,x,y);auto t=*shape.initialTransform;
+            if(shape.handle)t=dragTransformHandle(*shape.selection,t,*shape.handle,shape.start,shape.end);
+            else{
+                t.dx=std::clamp(t.dx+std::round(shape.end.x-shape.start.x),-8192.f,8192.f);
+                t.dy=std::clamp(t.dy+std::round(shape.end.y-shape.start.y),-8192.f,8192.f);
+            }
+            shape.currentTransform=t;
+        }else{shape.end=point(viewport,x,y,pressure);if(paintTool_==PaintTool::Lasso)appendLasso(shape.end);}
+    }
     else if(strokeLayer_)strokeLayer_->appendPoint(point(viewport,x,y,pressure));
 }
 void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> samples){
     if(viewport.empty()||samples.empty())return;
     if(pendingShape_&&paintTool_==PaintTool::Lasso){for(auto sample:samples)appendStroke(viewport,sample.x,sample.y,sample.pressure);return;}
-    if(pendingShape_){auto sample=samples.back();pendingShape_->end=point(viewport,sample.x,sample.y,sample.pressure);return;}
+    if(pendingShape_){auto sample=samples.back();appendStroke(viewport,sample.x,sample.y,sample.pressure);return;}
     if(!strokeLayer_)return;
     std::vector<Point> points;points.reserve(samples.size());
     for(auto sample:samples)points.push_back(point(viewport,sample.x,sample.y,sample.pressure));
@@ -296,8 +338,8 @@ void EditorSession::endStroke(){
             selection_=combineSelection(selection_,std::move(incoming),selectionMode_);
             pendingShape_.reset();lassoPath_.clear();
         }else if(paintTool_==PaintTool::TransformMove){
-            auto a=pendingShape_->start,b=pendingShape_->end;pendingShape_.reset();
-            transformCurrentSelection({std::round(b.x-a.x),std::round(b.y-a.y)});
+            auto transform=*pendingShape_->currentTransform;pendingShape_.reset();
+            transformCurrentSelection(transform);
         }else if(paintTool_==PaintTool::SelectRectangle){
             auto a=pendingShape_->start,b=pendingShape_->end;int size=engine_.canvasSize();
             Rect area{static_cast<int>(std::floor(std::min(a.x,b.x))),static_cast<int>(std::floor(std::min(a.y,b.y))),

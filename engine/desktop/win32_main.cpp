@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -91,7 +91,8 @@ struct App{
     HINSTANCE instance{};HWND window{},canvas{},status{};HFONT font{};
     HBRUSH bgBrush{},panelBrush{};std::unique_ptr<EditorSession> session;
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
-    SelectionTransform transformSettings;
+    SelectionTransform transformSettings{0,0,0,1,1,TransformSampling::Bilinear};
+    SelectionPtr transformSelectionToken;
     int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
     std::optional<Image> brushPreviewImage;
     CanvasViewport view;
@@ -250,15 +251,16 @@ struct App{
         button(ClearSelectionBtn,24,12,359,308,L"Desmarcar (Ctrl+D)");
         add(SelectionInfo,24,12,402,308,19,L"STATIC",L"Sem seleção",SS_LEFT);
         label(24,12,428,308,L"Use o pincel ou balde dentro da região.");
-        label(25,12,171,308,L"Arraste com Mover seleção para deslocar.");
+        label(25,12,171,308,L"Arraste a seleção ou seus controles.");
         slider(TransformAngle,25,203,L"Rotação (-180° a 180°)",360);
         slider(TransformScaleX,25,255,L"Escala horizontal (10–400%)",390);
         slider(TransformScaleY,25,307,L"Escala vertical (10–400%)",390);
         add(TransformInfo,25,12,359,308,19,L"STATIC",L"",SS_LEFT);
         button(TransformApply,25,12,388,150,L"Aplicar");
         button(TransformReset,25,170,388,150,L"Restaurar");
-        label(25,12,430,308,L"Transforma a pintura do canal ativo.");
-        label(25,12,453,308,L"Prévia do contorno; centro da seleção fixo.");
+        combo(TransformSamplingBox,25,12,423,308);
+        item(TransformSamplingBox,L"Suave (bilinear)");item(TransformSamplingBox,L"Pixel (vizinho mais próximo)");choose(TransformSamplingBox,0);
+        label(25,12,459,308,L"Prévia do canal ativo; Esc para cancelar.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -422,22 +424,50 @@ struct App{
         EnableWindow(control(Undo),session->canPaint()&&session->canUndo());
         EnableWindow(control(Redo),session->canPaint()&&session->canRedo());
     }
+    void resetTransformSettings(){
+        auto sampling=transformSettings.sampling;transformSettings={};transformSettings.sampling=sampling;
+    }
+    bool transformPanelActive()const{
+        return tab==2&&paintPanel==5&&session->paintTool()==PaintTool::TransformMove&&session->selection()&&session->selection()->pixelCount()&&session->canPaint()&&session->layerVisible();
+    }
+    std::optional<SelectionTransform> displayedTransform()const{
+        if(auto t=session->pendingSelectionTransform())return t;
+        if(transformPanelActive())return transformSettings;
+        return {};
+    }
+    bool hasTransform(SelectionTransform t)const{
+        return t.dx!=0||t.dy!=0||t.angle!=0||t.scaleX!=1||t.scaleY!=1;
+    }
+    // The rotation handle is offset by a fixed number of screen pixels, independent of zoom.
+    std::vector<POINT> transformHandles(SelectionTransform t)const{
+        if(!session->selection()||!session->selection()->pixelCount())return {};
+        auto path=transformOutline(*session->selection(),t);auto dest=viewport();
+        double scale=dest.width()/static_cast<double>(session->engine().canvasSize());
+        std::vector<POINT> points;points.reserve(5);
+        for(std::size_t i=0;i<4;++i)points.push_back({dest.x0+static_cast<LONG>(std::lround(path[i].x*scale)),dest.y0+static_cast<LONG>(std::lround(path[i].y*scale))});
+        double angle=t.angle*3.14159265358979323846/180;
+        points.push_back({static_cast<LONG>(std::lround((points[0].x+points[1].x)*.5+24*std::sin(angle))),
+                          static_cast<LONG>(std::lround((points[0].y+points[1].y)*.5-24*std::cos(angle)))});
+        return points;
+    }
     void syncTransform(){
-        auto& t=transformSettings;
+        auto t=session->pendingSelectionTransform().value_or(transformSettings);
         slide(TransformAngle,static_cast<int>(std::lround(t.angle))+180);
         slide(TransformScaleX,static_cast<int>(std::lround(t.scaleX*100))-10);
         slide(TransformScaleY,static_cast<int>(std::lround(t.scaleY*100))-10);
+        choose(TransformSamplingBox,t.sampling==TransformSampling::Bilinear?0:1);
         setText(TransformInfo,std::to_wstring(static_cast<int>(t.angle))+L"°  |  "+
             std::to_wstring(static_cast<int>(std::lround(t.scaleX*100)))+L"% × "+
             std::to_wstring(static_cast<int>(std::lround(t.scaleY*100)))+L"%");
     }
     void syncSelection(){
         const auto& mask=session->selection();
+        if(mask!=transformSelectionToken){transformSelectionToken=mask;resetTransformSettings();}
         setText(SelectionInfo,mask?L"Selecionados: "+std::to_wstring(mask->pixelCount())+L" pixels":L"Sem seleção (pintura livre)");
         EnableWindow(control(ClearSelectionBtn),static_cast<bool>(mask));
         EnableWindow(control(InvertSelectionBtn),static_cast<bool>(mask));
         bool enabled=mask&&mask->pixelCount()&&session->canPaint()&&session->layerVisible();
-        for(int id:{TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset})EnableWindow(control(id),enabled);
+        for(int id:{TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformSamplingBox})EnableWindow(control(id),enabled);
         syncTransform();
     }
     void syncPaint(){
@@ -478,8 +508,16 @@ struct App{
     }
     bool beginPaint(int x,int y,float pressure=1){
         if(tab!=2)return false;
+        if(transformPanelActive()){
+            auto handles=transformHandles(transformSettings);std::optional<TransformHandle> handle;
+            // Prefer rotation when small selections result in overlapping handles.
+            for(int i=static_cast<int>(handles.size())-1;i>=0;--i){
+                if(std::abs(handles[i].x-x)<=8&&std::abs(handles[i].y-y)<=8){handle=static_cast<TransformHandle>(i);break;}
+            }
+            return session->beginTransformDrag(viewport(),x,y,transformSettings,handle);
+        }
         if(session->paintTool()==PaintTool::MagicWand){
-            if(session->wandAt(viewport(),x,y)){syncSelection();InvalidateRect(canvas,nullptr,FALSE);}
+            if(session->wandAt(viewport(),x,y)){syncSelection();requestFrame();}
             return false;
         }
         if(session->paintTool()==PaintTool::Fill){
@@ -492,14 +530,36 @@ struct App{
         }
         return session->beginStroke(viewport(),x,y,pressure);
     }
+    void finishPaint(){
+        bool transforming=session->pendingSelectionTransform().has_value();
+        session->endStroke();
+        if(transforming){resetTransformSettings();syncTransform();}
+    }
+    void cancelPaint(){
+        session->cancelStroke();resetTransformSettings();syncTransform();requestFrame();
+    }
     void inputFrame(){
-        if(session->shapeActive())InvalidateRect(canvas,nullptr,FALSE);else requestFrame();
+        if(session->pendingSelectionTransform()){syncTransform();requestFrame();}
+        else if(session->shapeActive())InvalidateRect(canvas,nullptr,FALSE);
+        else requestFrame();
     }
     void requestFrame(){if(!pending&&!closing){pending=true;SetTimer(window,1,20,nullptr);}}
     void render(){
         pending=false;KillTimer(window,1);
+        syncSelection();
         auto& e=session->engine();int size=session->previewResolution(previewSize,adaptivePreview);
-        auto image=e.renderPreview(size);frameSize=image.width();pixels.resize(image.pixels().size());
+        auto t=displayedTransform();
+        bool preview=t&&hasTransform(*t);
+        if(preview&&adaptivePreview)size=std::min(size,500);
+        bool previewLimited=false;
+        auto image=[&]{
+            if(preview){
+                try{return session->renderTransformPreview(size,*t);}
+                catch(const std::length_error&){previewLimited=true;}
+            }
+            return e.renderPreview(size);
+        }();
+        frameSize=image.width();pixels.resize(image.pixels().size());
         for(int y=0;y<frameSize;++y)for(int x=0;x<frameSize;++x){
             auto p=image.at(x,y);unsigned checker=((x/std::max(1,frameSize/24)+y/std::max(1,frameSize/24))%2)?72:57;
             auto blend=[&](unsigned c){return (c*p.a+checker*(255-p.a)+127)/255;};
@@ -507,6 +567,8 @@ struct App{
         }
         auto mem=e.memoryStats();std::wstring message=L"Prévia "+std::to_wstring(frameSize)+L" px    |    Zoom "+std::to_wstring(static_cast<int>(view.zoom()*100))+L"%    |    "+std::to_wstring(mem.estimatedBytes()/1048576)+L" MiB em buffers";
         if(!e.selected(Category::Body))message+=L"    |    Selecione uma pasta com assets";
+        if(previewLimited)message+=L"    |    Prévia indisponível (limite da seleção)";
+        else if(preview)message+=L"    |    Transformação ainda não aplicada";
         if(session->dirty())message+=L"    |    Alterações não salvas";
         syncHistory();syncSelection();SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
     }
@@ -560,11 +622,11 @@ struct App{
             SetBkMode(dc,TRANSPARENT);SetTextColor(dc,foreground);
             DrawTextW(dc,L"Selecione a pasta de artes",-1,&frame,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }
-        drawSelection(dc,view);
-        bool transformGuide=tab==2&&paintPanel==5&&session->selection()&&
-            (transformSettings.angle!=0||transformSettings.scaleX!=1||transformSettings.scaleY!=1);
+        auto t=displayedTransform();
+        if(!t||!hasTransform(*t))drawSelection(dc,view);
+        bool transformGuide=t.has_value();
         if(session->shapeActive()||transformGuide){
-            auto path=session->shapeActive()?session->shapePreview():transformOutline(*session->selection(),transformSettings);
+            auto path=session->shapeActive()?session->shapePreview():transformOutline(*session->selection(),*t);
             std::vector<POINT> screen;screen.reserve(path.size());
             double scale=view.width()/static_cast<double>(session->engine().canvasSize());
             for(auto p:path)screen.push_back({view.x0+static_cast<LONG>(std::lround(p.x*scale)),view.y0+static_cast<LONG>(std::lround(p.y*scale))});
@@ -583,12 +645,28 @@ struct App{
                 }else RestoreDC(dc,saved);
             }
         }
+        if(t){
+            auto points=transformHandles(*t);
+            int saved=SaveDC(dc);
+            if(saved&&points.size()==5){
+                HPEN pen=CreatePen(PS_SOLID,1,RGB(127,210,255));
+                HBRUSH brush=CreateSolidBrush(RGB(36,80,112));
+                if(pen&&brush){
+                    SelectObject(dc,pen);SelectObject(dc,brush);
+                    MoveToEx(dc,(points[0].x+points[1].x)/2,(points[0].y+points[1].y)/2,nullptr);
+                    LineTo(dc,points[4].x,points[4].y);
+                    for(int i=0;i<4;++i)Rectangle(dc,points[i].x-4,points[i].y-4,points[i].x+5,points[i].y+5);
+                    Ellipse(dc,points[4].x-5,points[4].y-5,points[4].x+6,points[4].y+6);
+                }
+                RestoreDC(dc,saved);if(pen)DeleteObject(pen);if(brush)DeleteObject(brush);
+            }else if(saved)RestoreDC(dc,saved);
+        }
         EndPaint(canvas,&ps);
     }
     bool discard(){return !session->dirty()||MessageBoxW(window,L"Descartar alterações não salvas?",L"Avatar Studio",MB_YESNO|MB_ICONWARNING)==IDYES;}
     void saveProject(){
         auto path=project.empty()?dialogFile(window,true,L"Projeto Avatar (*.avatar)\0*.avatar\0\0",L"avatar"):project;
-        if(!path.empty()){session->save(path);project=path;requestFrame();}
+        if(!path.empty()){session->save(path);resetTransformSettings();project=path;requestFrame();}
     }
     void handleCommand(int id,int notification){
         if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
@@ -600,15 +678,16 @@ struct App{
                 case PaintCategoryBox:case EffectTargetBox:case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
                 case AssetBox:session->select(n+(session->category()==Category::Body?1:0));sync();break;
                 case Quality:previewSize=n==0?500:n==1?1000:e.canvasSize();break;
-                case ChannelBox:session->setChannel(static_cast<Channel>(n));sync();break;
+                case ChannelBox:session->setChannel(static_cast<Channel>(n));resetTransformSettings();sync();break;
                 case PaintToolBox:
                     session->setPaintTool(static_cast<PaintTool>(n));
                     if(session->paintTool()==PaintTool::Fill)paintPanel=3;
                     else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand||session->paintTool()==PaintTool::Lasso)paintPanel=4;
                     else if(session->paintTool()==PaintTool::TransformMove)paintPanel=5;
                     else if(paintPanel>=3)paintPanel=0;
-                    choose(PaintPanel,paintPanel);layout();syncPaint();return;
-                case PaintPanel:paintPanel=n;layout();syncPaint();return;
+                    resetTransformSettings();choose(PaintPanel,paintPanel);layout();syncPaint();requestFrame();return;
+                case PaintPanel:session->cancelStroke();paintPanel=n;resetTransformSettings();if(n==5)session->setPaintTool(PaintTool::TransformMove);layout();syncPaint();requestFrame();return;
+                case TransformSamplingBox:transformSettings.sampling=n==0?TransformSampling::Bilinear:TransformSampling::Nearest;requestFrame();return;
                 case SelectionModeBox:session->setSelectionMode(static_cast<SelectionMode>(n));return;
                 case PresetBox:
                     if(static_cast<std::size_t>(n)<brushPresets().size())session->usePreset(brushPresets()[n].id);
@@ -681,27 +760,28 @@ struct App{
                 sync();break;
             }
             case Save:saveProject();return;
-            case Export:{auto path=dialogFile(window,true,L"Imagem PNG (*.png)\0*.png\0\0",L"png");if(!path.empty()){session->endStroke();e.exportPng(path);}break;}
-            case TabParts:case TabEffects:case TabPaint:case TabEyes:session->cancelStroke();tab=id-TabParts;layout();sync();break;
+            case Export:{auto path=dialogFile(window,true,L"Imagem PNG (*.png)\0*.png\0\0",L"png");if(!path.empty()){finishPaint();resetTransformSettings();e.exportPng(path);}break;}
+            case TabParts:case TabEffects:case TabPaint:case TabEyes:session->cancelStroke();resetTransformSettings();tab=id-TabParts;layout();sync();break;
             case Background:e.setBackground(checked(id));session->markDirty();break;
             case Raw:e.setRawPreview(checked(id));session->markDirty();break;
             case EffectsEnabled:e.setEffectsEnabled(checked(id));session->markDirty();break;
             case Random:session->clearSelection();e.randomize();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
+            case CancelTransform:activePen=0;panning=false;cancelPaint();if(GetCapture()==canvas)ReleaseCapture();return;
             case TransformApply:
-                if(session->transformCurrentSelection(transformSettings)){transformSettings={};syncSelection();requestFrame();}
+                if(session->transformCurrentSelection(transformSettings)){resetTransformSettings();syncSelection();requestFrame();}
                 else MessageBeep(MB_OK);
                 InvalidateRect(canvas,nullptr,FALSE);return;
-            case TransformReset:transformSettings={};syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
-            case SelectAllBtn:session->selectAll();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
-            case InvertSelectionBtn:session->invertCurrentSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
-            case ClearSelectionBtn:session->clearSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
+            case TransformReset:resetTransformSettings();syncTransform();requestFrame();return;
+            case SelectAllBtn:session->selectAll();syncSelection();requestFrame();return;
+            case InvertSelectionBtn:session->invertCurrentSelection();syncSelection();requestFrame();return;
+            case ClearSelectionBtn:session->clearSelection();syncSelection();requestFrame();return;
             case SelectionContiguous:case FillContiguous:session->fillOptions().contiguous=checked(id);check(FillContiguous,checked(id));check(SelectionContiguous,checked(id));return;
             case FillErase:session->fillOptions().erase=checked(id);return;
             case FillColor:case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
-            case Undo:session->undo();break;
-            case Redo:session->redo();break;
+            case Undo:session->undo();resetTransformSettings();break;
+            case Redo:session->redo();resetTransformSettings();break;
             case Stamp:importBrush();syncPaint();return;
             default:return;
         }
@@ -728,9 +808,9 @@ struct App{
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
             case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
-            case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
-            case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
-            case TransformScaleY:transformSettings.scaleY=(n+10)/100.f;syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
+            case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();requestFrame();return;
+            case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();requestFrame();return;
+            case TransformScaleY:transformSettings.scaleY=(n+10)/100.f;syncTransform();requestFrame();return;
             case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
@@ -769,14 +849,14 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 POINTER_INPUT_TYPE type{};
                 if(!GetPointerType(id,&type)||type!=PT_PEN){
                     if(msg==WM_POINTERUP&&id==app->activePen){
-                        app->session->endStroke();app->activePen=0;app->requestFrame();return 0;
+                        app->finishPaint();app->activePen=0;app->requestFrame();return 0;
                     }
                     break;
                 }
                 if(app->panning)return 0;
                 POINTER_PEN_INFO pen{};
                 if(!GetPointerPenInfo(id,&pen)){
-                    if(msg==WM_POINTERUP&&id==app->activePen){app->session->endStroke();app->activePen=0;app->requestFrame();}
+                    if(msg==WM_POINTERUP&&id==app->activePen){app->finishPaint();app->activePen=0;app->requestFrame();}
                     return 0;
                 }
                 auto sample=[&](const POINTER_PEN_INFO& entry){
@@ -789,7 +869,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                     if(app->beginPaint(p.x,p.y,p.pressure)){app->activePen=id;app->inputFrame();}
                 }else if(id==app->activePen){
                     if(pen.pointerInfo.pointerFlags&POINTER_FLAG_CANCELED){
-                        app->session->cancelStroke();app->activePen=0;
+                        app->cancelPaint();app->activePen=0;
                     }else{
                         // Windows returns newest first. Process only actual contact, in chronological order.
                         std::array<POINTER_PEN_INFO,256> history{};
@@ -806,7 +886,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                         if(msg==WM_POINTERUP){
                             // Geometry follows the release point; freehand consumes only contact samples.
                             if(app->session->shapeActive()){auto p=sample(pen);app->session->appendStroke(app->viewport(),p.x,p.y,p.pressure);}
-                            app->session->endStroke();app->activePen=0;
+                            app->finishPaint();app->activePen=0;
                         }
                     }
                     app->inputFrame();
@@ -814,7 +894,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 return 0;
             }
             case WM_POINTERCAPTURECHANGED:
-                if(GET_POINTERID_WPARAM(wp)==app->activePen){app->activePen=0;app->session->cancelStroke();app->requestFrame();}
+                if(GET_POINTERID_WPARAM(wp)==app->activePen){app->activePen=0;app->cancelPaint();}
                 return 0;
             case WM_MBUTTONDOWN:case WM_LBUTTONDOWN:{
                 if(app->activePen)return 0;
@@ -840,11 +920,11 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_MBUTTONUP:case WM_LBUTTONUP:
                 if(app->activePen)return 0;
                 if(app->panning&&app->panWithLeft==(msg==WM_LBUTTONUP)){app->panning=false;ReleaseCapture();return 0;}
-                if(msg==WM_LBUTTONUP&&app->session->strokeActive()){app->session->appendStroke(app->viewport(),GET_X_LPARAM(lp),GET_Y_LPARAM(lp));app->session->endStroke();ReleaseCapture();app->requestFrame();}return 0;
+                if(msg==WM_LBUTTONUP&&app->session->strokeActive()){app->session->appendStroke(app->viewport(),GET_X_LPARAM(lp),GET_Y_LPARAM(lp));app->finishPaint();ReleaseCapture();app->requestFrame();}return 0;
             case WM_KEYDOWN:
-                if(wp==VK_ESCAPE){app->activePen=0;app->panning=false;app->session->cancelStroke();if(GetCapture()==hwnd)ReleaseCapture();app->requestFrame();return 0;}
+                if(wp==VK_ESCAPE){app->activePen=0;app->panning=false;app->cancelPaint();if(GetCapture()==hwnd)ReleaseCapture();app->requestFrame();return 0;}
                 break;
-            case WM_CAPTURECHANGED:app->panning=false;if(!app->activePen)app->session->cancelStroke();app->requestFrame();return 0;
+            case WM_CAPTURECHANGED:app->panning=false;if(!app->activePen&&app->session->strokeActive())app->cancelPaint();app->requestFrame();return 0;
             default:break;
         }
     }catch(const std::exception& e){app->activePen=0;app->session->cancelStroke();if(GetCapture()==hwnd)ReleaseCapture();app->error(e);app->requestFrame();}
@@ -900,7 +980,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(hwnd,show);UpdateWindow(hwnd);
         ACCEL bindings[]={{FVIRTKEY|FCONTROL,'Z',Undo},{FVIRTKEY|FCONTROL,'Y',Redo},
             {FVIRTKEY|FCONTROL|FSHIFT,'Z',Redo},{FVIRTKEY|FCONTROL,'S',Save},
-            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn}};
+            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn},{FVIRTKEY,VK_ESCAPE,CancelTransform}};
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){

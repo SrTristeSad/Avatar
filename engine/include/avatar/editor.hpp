@@ -74,6 +74,9 @@ public:
     void setSelectionMode(SelectionMode mode);
     bool wandAt(Rect viewport,int x,int y);
     bool transformCurrentSelection(SelectionTransform transform);
+    Image renderTransformPreview(int size,SelectionTransform transform);
+    bool beginTransformDrag(Rect viewport,int x,int y,SelectionTransform initial={},std::optional<TransformHandle> handle={});
+    std::optional<SelectionTransform> pendingSelectionTransform()const noexcept;
     void selectAll();
     void clearSelection();
     void invertCurrentSelection();
@@ -131,10 +134,15 @@ private:
     FillOptions fillOptions_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;
-    struct PendingShape { Brush brush;Point start,end;SelectionPtr selection; };
+    struct PendingShape {
+        Brush brush;Point start,end;SelectionPtr selection;
+        std::optional<SelectionTransform> initialTransform{},currentTransform{};
+        std::optional<TransformHandle> handle{};
+    };
     std::optional<PendingShape> pendingShape_;
     std::vector<Point> lassoPath_;
     void appendLasso(Point p);
+    Point transformPoint(Rect viewport,int x,int y)const;
     Layer* strokeLayer_{};
     bool dirty_{false};
     struct Thumb{std::filesystem::path path;int size;Image image;std::uint64_t used;};

@@ -168,6 +168,35 @@ int main(){
     auto& transformedLayer=transformedReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
     CHECK(transformedLayer.strokes().size()==6&&transformedLayer.strokes()[4].transform&&transformedLayer.strokes()[5].transform);
     CHECK(transformedLayer.raster().pixels()==selectedLayer.raster().pixels());
+    // Full avatar preview matches the committed pixels, without changing dirty state or history.
+    auto currentRaster=selectedLayer.raster().pixels();
+    SelectionTransform soft{.5f,1.5f,17,1.1f,.9f,TransformSampling::Bilinear};
+    auto softPreview=selectionEditor.renderTransformPreview(size,soft);
+    CHECK(!selectionEditor.dirty()&&selectedLayer.raster().pixels()==currentRaster&&selectedLayer.strokes().size()==6);
+    CHECK(selectionEditor.engine().render().pixels()==transformedFrame);
+    CHECK(softPreview.pixels()!=transformedFrame);
+    CHECK(selectionEditor.transformCurrentSelection(soft)&&selectionEditor.engine().render().pixels()==softPreview.pixels());
+    // Handle gestures use the same preview and commit path. Cancelling cannot change the raster.
+    auto bounds=selectionBounds(*selectionEditor.selection());
+    int handleX=geometryView.x0+bounds.x1*2,handleY=geometryView.y0+bounds.y1*2;
+    auto preHandle=selectedLayer.raster().pixels();
+    SelectionTransform defaults{0,0,0,1,1,TransformSampling::Bilinear};
+    CHECK(selectionEditor.beginTransformDrag(geometryView,handleX,handleY,defaults,TransformHandle::BottomRight));
+    selectionEditor.appendStroke(geometryView,handleX+16,handleY+12);
+    auto gesture=selectionEditor.pendingSelectionTransform();
+    CHECK(gesture&&gesture->scaleX>1&&gesture->scaleY>1);
+    auto gesturePreview=selectionEditor.renderTransformPreview(size,*gesture);
+    selectionEditor.cancelStroke();
+    CHECK(!selectionEditor.pendingSelectionTransform()&&selectedLayer.raster().pixels()==preHandle);
+    CHECK(selectionEditor.beginTransformDrag(geometryView,handleX,handleY,defaults,TransformHandle::BottomRight));
+    selectionEditor.appendStroke(geometryView,handleX+16,handleY+12);selectionEditor.endStroke();
+    CHECK(selectionEditor.engine().render().pixels()==gesturePreview.pixels());
+    auto softPath=t.path/"smooth.avatar";selectionEditor.save(softPath);
+    {std::ifstream in(softPath);std::string line;bool v7=false;while(std::getline(in,line))if(line=="format=avatar-native-7")v7=true;CHECK(v7);}
+    EditorSession softReload(t.path,size);softReload.open(softPath);
+    auto& softLayer=softReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    CHECK(softLayer.strokes().size()==8&&softLayer.strokes()[4].transform->sampling==TransformSampling::Nearest&&softLayer.strokes()[7].transform->sampling==TransformSampling::Bilinear);
+    CHECK(softLayer.raster().pixels()==selectedLayer.raster().pixels()&&softReload.engine().render().pixels()==gesturePreview.pixels());
     selectionReload.setPaintTool(PaintTool::MagicWand);selectionReload.fillOptions().tolerance=0;
     CHECK(selectionReload.wandAt(geometryView,220,240)&&selectionReload.selection()&&!selectionReload.dirty());
     selectionReload.setChannel(Channel::Shadow);CHECK(selectionReload.selection());

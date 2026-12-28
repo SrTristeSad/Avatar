@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 20, 0.20.0)
+# Avatar Studio Native — núcleo C++ (etapa 21, 0.21.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -786,10 +786,40 @@ com uma mesa digitalizadora e driver Windows Ink.
   rotação, escala, recorte, transparência, histórico e reabertura v6
   com traços, estampas e preenchimentos das versões anteriores.
 
+## Transformação interativa e interpolação (etapa 21)
+
+- Interpolação selecionável: vizinho mais próximo (pixel) ou bilinear
+  (suave, padrão da interface). A interpolação usa RGB ponderado por
+  alfa, amostrando apenas os pixels selecionados; pixels fora da seleção
+  são transparentes, e o suporte da máscara acompanha as bordas suaves.
+  Translações inteiras conservam pixels e deslocam segmentos diretamente.
+- O painel Transformar mostra quatro controles de escala e um controle
+  de rotação no canvas. Escala em torno do centro, inclusive com rotação
+  já definida. Arrastar dentro da seleção move a pintura; soltar aplica
+  os gestos como uma operação de histórico. Ajustes dos sliders são
+  aplicados somente pelo botão Aplicar. Esc cancela a prévia.
+- Prévia com composição real do avatar (material, efeitos e canais):
+  substituição síncrona e temporária do raster do canal, compartilhando
+  tiles por copy-on-write. O raster e limites originais são restaurados
+  mesmo se a composição falhar; revisões do cache são invalidadas.
+  Não cria traços, não marca o projeto alterado e preserva redo.
+  A qualidade adaptativa reduz a composição a até 500 px durante a
+  prévia, voltando à resolução escolhida ao concluir/cancelar.
+  Transformações ainda rasterizam na resolução nativa; grandes seleções
+  podem ter latência, e uma máscara excessivamente fragmentada pode
+  limitar a prévia. Não foi medido o desempenho em hardware Windows.
+- O formato avatar-native-7 acrescenta o modo de interpolação às operações
+  bilineares. Os formatos 1–6 continuam legíveis; transformações antigas
+  mantêm o vizinho mais próximo. Sem bilinear, preserva-se o formato
+  anterior apropriado. Versões anteriores não leem o formato 7.
+- Testes de cor e transparência, suporte da máscara, histórico e redo,
+  restauração em exceção, geometria das alças, equivalência entre
+  prévia e confirmação, cancelamento e reabertura de projeto misto v7.
+
 ## Próximas migrações
 
-1. Refinamento de seleção, interpolação suave e prévia de transformação
-   dos pixels antes da confirmação.
+1. Refinamento da seleção (expansão, contração e suavização), copiar e
+   colar pintura entre canais e peças, sem modificar os PNGs originais.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -799,4 +829,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 19 passou no CI; a etapa 20 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 20 passou no CI; a etapa 21 requer nova compilação e validação visual.

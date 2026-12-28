@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 9, 0.9.0)
+# Avatar Studio Native — núcleo C++ (etapa 10, 0.10.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -456,10 +456,46 @@ pixel a pixel o caminho incremental com o cache desativado, incluindo
 pincéis importados, borracha, cancelamento, bifurcação, evicção e fallback.
 avatar_benchmark mede o custo de undo/redo separadamente da renderização.
 
+## Processamento paralelo de efeitos (etapa 10)
+
+O shader CPU de recoloração, classificação de materiais, íris, textura,
+sombras, luz de recorte e contornos divide regiões grandes em grupos de 16
+linhas. Os workers escrevem diretamente em posições independentes do mesmo
+raster e da mesma máscara; os PNGs e as silhuetas de sombra permanecem
+somente leitura. A ordem das peças e a composição final continuam
+sequenciais conforme a arte original. Não há dependência de GPU ou Qt.
+
+- setRenderWorkers(0): padrão automático, de 1 até 4 workers de CPU,
+  limitado ao hardware detectado e ao tamanho da região.
+- setRenderWorkers(1): força o caminho sequencial.
+- setRenderWorkers(2–8): limita o paralelismo de regiões grandes ao número
+  escolhido. Valores acima de 8 são rejeitados.
+- Miniaturas e regiões abaixo de 131.072 pixels continuam sequenciais.
+  O escalonador faz fallback ao chamador se a criação de threads falhar e
+  propaga exceções do processamento após reunir os workers.
+- recolor() e recolorRegion() também aceitam um argumento workers opcional.
+  A criação da máscara editável usa a mesma configuração do motor.
+- O ajuste de workers não altera a aparência, o formato de projeto ou
+  invalidação de cache; é preservado ao restaurar um projeto na sessão.
+
+O cálculo de sombras agora prepara deslocamentos de amostragem uma vez por
+peça. Quando o efeito não está ativo, elimina leituras de silhueta e
+operações redundantes (por exemplo, projeção sem intensidade ou cálculo
+de sombra de borda no rosto protegido). Os mesmos valores de cor e
+arredondamento são mantidos. O teste avatar_parallel_test compara pixels
+e máscaras entre execução sequencial e paralela, também para regiões
+recortadas, os dois catálogos e múltiplas categorias.
+
+Para comparar a CPU sem e com paralelismo, execute avatar_benchmark 1 e
+avatar_benchmark 4 (ou os respectivos executáveis .exe). O paralelismo não
+garante aceleração em todos os computadores; há overhead de criação de
+threads por região, e o aplicativo não usa um pool persistente. O motor
+não deve ser mutado simultaneamente por chamadas externas durante render().
+
 ## Próximas migrações
 
-1. Estudar aceleração de efeitos, integração adicional de componentes
-   do Krita e gerenciamento global da memória.
+1. Gerenciamento global da memória, opções de prévia rápida e avaliação
+   de componentes adicionais do Krita.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.

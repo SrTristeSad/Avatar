@@ -27,7 +27,8 @@ template<class F>void measure(const char* name,int repetitions,F fn){
     std::cout<<name<<": "<<ms<<" ms/frame\n";
 }
 }
-int main(){
+int main(int argc,char** argv){
+    const unsigned workers=argc>1?static_cast<unsigned>(std::stoul(argv[1])):0;
     Temp t;
     asset(t.path,Category::Body,450,150,1550,1850,{255,255,255,255});
     asset(t.path,Category::BackHair,300,100,1700,1150,{255,0,0,255});
@@ -37,6 +38,8 @@ int main(){
     asset(t.path,Category::Brows,800,710,1260,770,{0,0,255,255});
     asset(t.path,Category::Mouth,920,1050,1100,1100,{128,128,128,255});
     CharacterEngine engine(t.path);
+    engine.setRenderWorkers(workers);
+    std::cout<<"render workers requested: "<<workers<<" (0 = auto)\n";
     engine.select(Category::BackHair,1);engine.select(Category::FrontHair,1);
     auto& layer=engine.edit(Category::Outfit).layer(Channel::Drawing);
     engine.effects().castStrength=.5f;

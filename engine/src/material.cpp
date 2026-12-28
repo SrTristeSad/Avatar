@@ -1,5 +1,6 @@
 #include "avatar/character.hpp"
 #include "visual_math.hpp"
+#include "parallel_rows.hpp"
 #include <optional>
 
 #include <algorithm>
@@ -23,7 +24,7 @@ void candidate(V c,V key,V target,V ink,float& best,V& q,float& material){
     best=err;q=mix(ink,target,w);material=w;
 }
 }
-static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext,bool mask){
+static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext,bool mask,unsigned workers){
     if(region.empty()||region.x0<0||region.y0<0||region.x1>input.width()||region.y1>input.height())throw std::out_of_range("invalid recolor region");
     const bool full=mode==Mode::WholeBody;
     const bool hair=isHair(cat),cloth=isCloth(cat),foot=isFoot(cat),accessory=cat==Category::Accessory;
@@ -40,10 +41,14 @@ static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Ca
     MaterialImage out{Image(region.width(),region.height()),mask?std::vector<std::uint8_t>(static_cast<std::size_t>(region.width())*region.height()):std::vector<std::uint8_t>{}};
     std::optional<Prepared> visual;
     if(visualContext)visual=prepare(mode,cat,input,*visualContext);
-    for(int y=region.y0;y<region.y1;++y)for(int x=region.x0;x<region.x1;++x){
+    const auto* source=input.data();
+    auto* dest=out.image.data();
+    auto* coverageMask=out.editableMask.data();
+    detail::parallelRows(region.y0,region.y1,region.width(),workers,[&](int first,int last){
+    for(int y=first;y<last;++y)for(int x=region.x0;x<region.x1;++x){
         const auto i=static_cast<std::size_t>(y-region.y0)*region.width()+x-region.x0;
-        auto pixel=input.data()[static_cast<std::size_t>(y)*input.width()+x];
-        out.image.data()[i]=pixel;
+        auto pixel=source[static_cast<std::size_t>(y)*input.width()+x];
+        dest[i]=pixel;
         if(!pixel.a)continue;
         V c=from(pixel),q=c;
         vec2 uv;
@@ -108,15 +113,16 @@ static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Ca
             float d=std::min({distance(c,rgb(46,0,6)),distance(c,rgb(95,67,107)),distance(c,rgb(99,29,46))});
             q=mix(q,c,1-smooth(.005f,.025f,d));
         }
-        out.image.data()[i]=to(q,pixel.a);
-        if(mask)out.editableMask[i]=byte(smooth(.10f,.85f,material));
+        dest[i]=to(q,pixel.a);
+        if(mask)coverageMask[i]=byte(smooth(.10f,.85f,material));
     }
+    });
     return out;
 }
-MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts){
-    return recolorInternal(input,{0,0,input.width(),input.height()},mode,cat,ordinal,p,opts,true);
+MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts,unsigned workers){
+    return recolorInternal(input,{0,0,input.width(),input.height()},mode,cat,ordinal,p,opts,true,workers);
 }
-Image recolorRegion(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts){
-    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false).image;
+Image recolorRegion(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts,unsigned workers){
+    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false,workers).image;
 }
 }

@@ -1,5 +1,6 @@
 #include "avatar/character.hpp"
 #include "visual_math.hpp"
+#include "parallel_rows.hpp"
 
 #include <algorithm>
 
@@ -71,6 +72,7 @@ void CharacterEngine::trimCache(){
         frameCache_.reset();
     }
 }
+void CharacterEngine::setRenderWorkers(unsigned workers){detail::resolveRenderWorkers(workers);renderWorkers_=workers;}
 void CharacterEngine::setRenderCacheBudget(std::size_t bytes){cacheBudget_=bytes;trimCache();}
 void CharacterEngine::clearRenderCache()noexcept{
     for(auto& entry:renderCache_)entry.reset();
@@ -140,7 +142,7 @@ Image CharacterEngine::render(){
         }else{
             ++renderStats_.materialMisses;
             CachedPiece fresh;fresh.signature=key;fresh.bounds=bounds;
-            fresh.material=recolorRegion(piece.source(),bounds,mode_,c,key.ordinal,state().palette,&visual);
+            fresh.material=recolorRegion(piece.source(),bounds,mode_,c,key.ordinal,state().palette,&visual,renderWorkers_);
             entry=std::move(fresh);
         }
         entry->lastUsed=++cacheClock_;

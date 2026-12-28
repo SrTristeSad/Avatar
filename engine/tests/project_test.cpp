@@ -102,8 +102,10 @@ int main(){
     // Ordinal 1 is no longer the same file once the catalog changes.
     asset(temp.path,Mode::Portrait,Category::Outfit,"001.png",outfit);
     CharacterEngine restored(temp.path,size);
+    restored.setRenderWorkers(1);
     auto report=restored.loadProject(project);
     CHECK(!report.legacy&&report.warnings.empty());
+    CHECK(restored.renderWorkers()==1);
     CHECK(restored.mode()==Mode::WholeBody&&restored.render().pixels()==whole.pixels());
     restored.switchMode(Mode::Portrait);
     CHECK(restored.selected(Category::Outfit)==2);

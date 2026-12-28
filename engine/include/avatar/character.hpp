@@ -94,9 +94,9 @@ struct MaterialImage {
 // CPU port of the original shader's palette/material classification.
 // Without visual context this performs palette classification only.
 MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal,const Palette& palette,
-                      const VisualContext* visual=nullptr);
+                      const VisualContext* visual=nullptr,unsigned workers=0);
 Image recolorRegion(const Image& source,Rect region,Mode mode,Category category,int ordinal,
-                    const Palette& palette,const VisualContext* visual=nullptr);
+                    const Palette& palette,const VisualContext* visual=nullptr,unsigned workers=0);
 Image irisPreview(Pixel base,int style,float pupil=.48f,float shine=.85f,int size=128);
 void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings);
 
@@ -130,6 +130,9 @@ public:
     // switching pieces/modes; references remain valid for edited pieces.
     Piece& edit(Category category);
     Image render();
+    // 0 chooses up to four CPU workers, 1 forces sequential rendering, max 8.
+    void setRenderWorkers(unsigned workers);
+    unsigned renderWorkers() const noexcept{return renderWorkers_;}
     // Bounds the cached piece images; one complete preview frame is separate.
     // Set zero to disable both piece and final frame caches.
     void setRenderCacheBudget(std::size_t bytes);
@@ -195,6 +198,7 @@ private:
     std::array<std::optional<CachedPiece>,categoryCount> renderCache_;
     std::optional<CachedFrame> frameCache_;
     std::size_t cacheBudget_{64u*1024u*1024u};
+    unsigned renderWorkers_{};
     std::uint64_t cacheClock_{};
     RenderStats renderStats_;
     std::size_t pieceCacheBytes() const noexcept;

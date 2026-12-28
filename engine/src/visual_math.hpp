@@ -65,6 +65,7 @@ struct Prepared {
     vec2 partCenter,partHalf;
     bool full;
     bool finishEnabled;
+    vec2 smallShift,largeShift,seamShift,projectedShift,rimShift;
 };
 Prepared prepare(Mode mode,Category category,const Image& source,VisualContext opts);
 V finishColor(V q,V c,float material,vec2 uv,const Image& source,Category cat,

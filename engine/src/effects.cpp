@@ -98,8 +98,12 @@ Prepared prepare(Mode mode,Category cat,const Image& source,VisualContext opts){
         if(ptr&&(ptr->width()!=source.width()||ptr->height()!=source.height()))throw std::invalid_argument("caster dimensions mismatch");
     auto& f=opts.finish;
     if(cat==Category::Body||isHair(cat))f.textureStyle=std::min(f.textureStyle,3);
-    return {opts,dir,std::sin(e),full?vec2{.455f,.25f}:vec2{.522f,.385f},
-            full?vec2{.15f,.145f}:vec2{.24f,.245f},{b.x,b.y},{b.w,b.h},full,opts.effectsEnabled};
+    const float z=std::sin(e);
+    const float width=(.007f+.021f*opts.effects.volume)*(full?.64f:1.f);
+    return {opts,dir,z,full?vec2{.455f,.25f}:vec2{.522f,.385f},
+            full?vec2{.15f,.145f}:vec2{.24f,.245f},{b.x,b.y},{b.w,b.h},full,opts.effectsEnabled,
+            dir*(width*.35f),dir*width,dir*(width*.13f),
+            dir*(width*(.55f+z*.6f)),dir*(-width*.22f)};
 }
 V finishColor(V q,V c,float material,vec2 uv,const Image& source,Category cat,
               const Palette& palette,V primary,const Prepared& o){
@@ -112,23 +116,27 @@ V finishColor(V q,V c,float material,vec2 uv,const Image& source,Category cat,
             q=clampColor(q*(1+texturePattern(uv,cat,o)*f.textureAmount*.24f*weight*hairOnly));
         }
         if(e.strength>0||e.cel>0||e.gloss>0||e.castStrength>0){
-            float width=(.007f+.021f*e.volume)*(o.full?.64f:1.f);
-            float small=edgeBand(source,uv,o.direction*(width*.35f));
-            float large=edgeBand(source,uv,o.direction*width);
-            float soft=(small*.4f+large*.6f)*e.strength;
-            float hard=smooth(.35f,.73f,large)*e.cel;
-            float shadow=max(soft,hard)*.65f;
-            float seam=inkAt(source,uv-o.direction*(width*.13f))*(.12f*max(e.strength,e.cel));
-            shadow=max(shadow,seam);
-            bool faceZone=cat==Category::Body&&uv.y<o.center.y+o.half.y*.95f;
-            if(faceZone)shadow=0;
-            vec2 shift=o.direction*(width*(.55f+o.z*.6f));
-            float projected=max(projectedBand(o.options.hairCaster,uv,shift),
-                 max(projectedBand(o.options.garmentCaster,uv,shift),projectedBand(o.options.upperCaster,uv,shift)));
-            shadow=max(shadow,smooth(.35f,.75f,projected)*e.castStrength*.75f);
+            const bool faceZone=cat==Category::Body&&uv.y<o.center.y+o.half.y*.95f;
+            float shadow=0;
+            if(!faceZone&&(e.strength>0||e.cel>0)){
+                const float large=edgeBand(source,uv,o.largeShift);
+                const float small=e.strength>0?edgeBand(source,uv,o.smallShift):0;
+                const float soft=(small*.4f+large*.6f)*e.strength;
+                const float hard=smooth(.35f,.73f,large)*e.cel;
+                shadow=max(soft,hard)*.65f;
+                const float seam=inkAt(source,uv-o.seamShift)*(.12f*max(e.strength,e.cel));
+                shadow=max(shadow,seam);
+            }
+            if(e.castStrength>0){
+                float projected=max(projectedBand(o.options.hairCaster,uv,o.projectedShift),
+                     max(projectedBand(o.options.garmentCaster,uv,o.projectedShift),projectedBand(o.options.upperCaster,uv,o.projectedShift)));
+                shadow=max(shadow,smooth(.35f,.75f,projected)*e.castStrength*.75f);
+            }
             q=mix(q,q*from(palette.shadowColor),std::clamp(shadow*weight*f.shadow,0.f,.85f));
-            float rim=faceZone?0:edgeBand(source,uv,o.direction*(-width*.22f));
-            q=mix(q,white,rim*e.gloss*.22f*weight*f.rim*(1-shadow*f.shadow));
+            if(!faceZone&&e.gloss>0){
+                const float rim=edgeBand(source,uv,o.rimShift);
+                q=mix(q,white,rim*e.gloss*.22f*weight*f.rim*(1-shadow*f.shadow));
+            }
         }
         q=mix(q,q*(e.warmth>0?V{1,.80f,.60f}:V{.68f,.85f,1}),abs(e.warmth)*.56f*weight);
         if(cat==Category::Body&&e.blush>0){

@@ -124,7 +124,7 @@ CharacterEngine::Loaded& CharacterEngine::load(Mode mode,Category category,int n
 CharacterEngine::Loaded& CharacterEngine::loadEditable(Mode mode,Category category,int n){
     auto& loaded=load(mode,category,n);
     if(!loaded.edited){
-        auto material=recolor(loaded.piece.source(),mode,category,n,states_[index(mode)].palette);
+        auto material=recolor(loaded.piece.source(),mode,category,n,states_[index(mode)].palette,nullptr,renderWorkers_);
         loaded.piece.setEditableMask(std::move(material.editableMask));
         loaded.edited=true;
     }

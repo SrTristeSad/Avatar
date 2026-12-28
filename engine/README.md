@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 6, 0.6.0)
+# Avatar Studio Native — núcleo C++ (etapa 7, 0.7.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -219,11 +219,12 @@ auto report = engine.loadProject("C:/Avatar/personagem.avatar");
 
 ### Formato nativo e migração
 
-O formato textual .avatar (avatar-native-2, com leitura de avatar-native-1) guarda ambos os catálogos,
+O formato textual .avatar (avatar-native-3, com leitura de versões 1 e 2) guarda ambos os catálogos,
 peças selecionadas pelo nome estável do arquivo, paletas, olhos, efeitos,
-ajustes de acabamento, texturas procedurais e camadas/traços editáveis,
-inclusive de peças não selecionadas. Não inclui imagens privadas. O arquivo
-referencia o catálogo instalado. Não guarda o histórico de redo nem o
+ajustes de acabamento, texturas procedurais, pontas e estampas importadas e camadas/traços editáveis,
+inclusive de peças não selecionadas. Não inclui os PNGs do catálogo privado. O arquivo referencia o catálogo
+instalado e incorpora apenas os PNGs de ponta/estampa efetivamente utilizados
+(convertidos para pixels RGBA). Não guarda o histórico de redo nem o
 estado do gerador de sorteio. É necessário confirmar/cancelar um traço ativo
 antes de salvar. O arquivo só é substituído após gravar o temporário.
 
@@ -325,19 +326,70 @@ layer.appendPoint({560,645,.9f});
 layer.endStroke();
 ```
 
-O formato avatar-native-2 guarda todos os novos parâmetros por traço.
-O leitor aceita avatar-native-1 e TXT Lua com os padrões anteriores.
-Versões 0.4/0.5 não leem arquivos de formato 2. Os presets são parâmetros
-editáveis, não imagens importadas; a importação de pontas PNG/ABR e o
-carregamento de presets do Krita ainda não estão disponíveis. O espaçamento
+A etapa 6 introduziu o formato avatar-native-2 com os parâmetros por traço.
+O leitor atual aceita as versões 1 e 2 e TXT Lua com os padrões anteriores.
+Os presets procedurais continuam editáveis. O espaçamento
 é interpolado por segmento de entrada e depende da amostragem dos pontos.
 O rasterizador de pontas e grão é próprio, separado do código de composição
 adaptado do Krita 4.4.8.
 
+## Pontas PNG, estampas e memória (etapa 7)
+
+loadImageBrush(path, mode, color), em avatar/png.hpp, importa um PNG de até
+512 × 512 pixels. makeImageBrush permite também criar a ponta diretamente
+a partir de um Image RGBA8. Três modos de uso:
+
+- AlphaMask: usa a transparência original como máscara da cor do pincel.
+- LuminanceMask: preto desenha, branco não desenha; tons intermediários
+  e transparência controlam a cobertura.
+- ColorStamp: mantém cores e transparência originais, ideal para estampas,
+  emblemas e desenhos sobre roupas; pressão desativada por padrão.
+
+A proporção original da imagem é preservada; tamanho (1–2000 px), rotação,
+aspecto, fluxo, opacidade da cor e mesclagem são ajustáveis. A transformação
+usa amostragem bilinear em alfa pré-multiplicado para evitar contorno colorido
+em bordas transparentes. A suavidade segue o alfa da própria imagem, não a
+suavidade procedural do pincel. Os carimbos participam da mesma máscara de
+material, histórico de pintura, efeitos, cache e exportação PNG.
+
+```cpp
+#include "avatar/png.hpp"
+// A roupa deve estar selecionada no motor de personagens.
+auto stamp = avatar::loadImageBrush("C:/Avatar/estampa.png",
+                                    avatar::ImageBrushMode::ColorStamp);
+stamp.size = 240;
+stamp.rotation = 15;
+auto& layer = engine.edit(avatar::Category::Outfit).layer(avatar::Channel::Drawing);
+layer.paint({stamp, {{850,950,1}}});
+// Um ponto coloca uma única estampa; undo/redo atuam sobre o traço.
+engine.saveProject("C:/Avatar/personagem.avatar");
+```
+
+O formato avatar-native-3 incorpora os pixels usados em traços, sem depender
+do caminho original do PNG. Cópias de uma mesma ponta compartilham uma imagem
+imutável em memória e um único registro no arquivo. O limite total existente
+de 32 MiB para projetos continua valendo; imagens são armazenadas em hexadecimal
+RGBA (não comprimidas). O leitor valida tamanho, IDs e referências antes de
+restaurar o projeto. Arquivos de formato 3 não abrem nas versões 0.4–0.6.
+As versões 1, 2 e TXT Lua continuam sendo aceitas.
+
+Camadas criadas para configurar opacidade, visibilidade ou mesclagem não
+alocam o raster até o primeiro traço ou acesso explícito a raster().
+allocatedRasterBytes() informa a memória bruta dos pixels alocados por camada.
+Para 2000 × 2000, evita cerca de 15,3 MiB por camada jamais pintada; quatro
+camadas vazias deixam de reservar cerca de 61 MiB por peça. Camadas já usadas
+continuam com um raster integral, inclusive após undo. A memória do catálogo,
+histórico e cache não está incluída nesse contador.
+
+Limitações: as estampas são traços raster ordenados, não objetos vetoriais
+movíveis após a confirmação. Podem ser desfeitas/refeitas e editadas por
+novos traços. Não há importador ABR, pacotes .bundle ou presets nativos
+do Krita. A implementação de pontas de imagem é própria.
+
 ## Próximas migrações
 
-1. Avaliar pontas PNG e componentes adicionais do Krita; melhorar memória
-   de pintura e investigar aceleração de atualizações contínuas de efeitos.
+1. Evoluir o raster de pintura para armazenamento por blocos, avaliar
+   componentes adicionais do Krita e aceleração de efeitos.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.

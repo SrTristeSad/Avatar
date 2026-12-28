@@ -81,7 +81,24 @@ float mappedPressure(const Brush& brush,float p){
     }
 }
 float pressureFactor(float p,float amount){return amount==1?p:1-amount*(1-p);}
-float tipExtent(const Brush& brush){return brush.tip==BrushTip::Square?1.414214f:1.f;}
+bool imageTip(const Brush& brush){return brush.tip==BrushTip::ImageMask||brush.tip==BrushTip::ImageColor;}
+float tipExtent(const Brush& brush){return brush.tip==BrushTip::Square||imageTip(brush)?1.414214f:1.f;}
+// Premultiplied interpolation prevents hidden RGB at transparent edges from bleeding.
+Pixel sampleImage(const Image& image,float u,float v){
+    const float x=std::clamp(u*image.width()-.5f,0.f,static_cast<float>(image.width()-1));
+    const float y=std::clamp(v*image.height()-.5f,0.f,static_cast<float>(image.height()-1));
+    const int x0=static_cast<int>(std::floor(x)),y0=static_cast<int>(std::floor(y));
+    const float fx=x-x0,fy=y-y0;
+    float a=0,r=0,g=0,b=0;
+    for(int j=0;j<2;++j)for(int i=0;i<2;++i){
+        const int px=x0+i,py=y0+j;
+        if(px<0||py<0||px>=image.width()||py>=image.height())continue;
+        auto p=image.at(px,py);
+        float w=(i?fx:1-fx)*(j?fy:1-fy)*f(p.a);
+        a+=w;r+=w*f(p.r);g+=w*f(p.g);b+=w*f(p.b);
+    }
+    return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a)}:Pixel{};
+}
 float textureCoverage(const Brush& brush,int x,int y){
     // Canvas-anchored, deterministic grain: no random state or per-dab seams.
     std::uint32_t h=static_cast<std::uint32_t>(x)*0x9e3779b9u
@@ -111,6 +128,10 @@ void stamp(Image& target, const Brush& brush, Point p) {
     const float edge = std::max(0.5f, radius - inner);
     const float extent=(radius+.5f)*tipExtent(brush);
     const bool circular=brush.tip==BrushTip::Round&&brush.aspect==1;
+    const Image* imported=brush.image.get();
+    const float longest=imported?static_cast<float>(std::max(imported->width(),imported->height())):1;
+    const float halfW=imported?radius*imported->width()/longest:radius;
+    const float halfH=imported?radius*imported->height()/longest*brush.aspect:radius;
     const bool textured=brush.texture!=BrushTexture::Solid&&brush.textureAmount>0;
     const float angle=brush.rotation*.017453292519943295f;
     const float cosA=std::cos(angle),sinA=std::sin(angle);
@@ -120,18 +141,30 @@ void stamp(Image& target, const Brush& brush, Point p) {
     int y1 = std::min(target.height()-1, static_cast<int>(std::ceil(p.y+extent+1)));
     for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
         const float dx=x+0.5f-p.x,dy=y+0.5f-p.y;
-        float d;
-        if(circular)d=std::hypot(dx,dy);
-        else{
-            const float u=std::abs(dx*cosA+dy*sinA),v=std::abs(-dx*sinA+dy*cosA)/brush.aspect;
-            switch(brush.tip){
-                case BrushTip::Square:d=std::max(u,v);break;
-                case BrushTip::Diamond:d=u+v;break;
-                default:d=std::hypot(u,v);break;
+        Pixel paintColor=brush.color;
+        float alpha;
+        if(imported){
+            const float localX=dx*cosA+dy*sinA,localY=-dx*sinA+dy*cosA;
+            const float coverage=std::clamp(halfW+.5f-std::abs(localX),0.f,1.f)
+                                *std::clamp(halfH+.5f-std::abs(localY),0.f,1.f);
+            if(coverage<=0)continue;
+            auto sample=sampleImage(*imported,localX/(2*halfW)+.5f,localY/(2*halfH)+.5f);
+            alpha=f(sample.a)*brush.flow*flow*coverage;
+            if(brush.tip==BrushTip::ImageColor)paintColor={sample.r,sample.g,sample.b,brush.color.a};
+        }else{
+            float d;
+            if(circular)d=std::hypot(dx,dy);
+            else{
+                const float u=std::abs(dx*cosA+dy*sinA),v=std::abs(-dx*sinA+dy*cosA)/brush.aspect;
+                switch(brush.tip){
+                    case BrushTip::Square:d=std::max(u,v);break;
+                    case BrushTip::Diamond:d=u+v;break;
+                    default:d=std::hypot(u,v);break;
+                }
             }
+            alpha = std::clamp((radius+0.5f-d)/edge,0.0f,1.0f)
+                        * brush.flow * flow;
         }
-        float alpha = std::clamp((radius+0.5f-d)/edge,0.0f,1.0f)
-                    * brush.flow * flow;
         if (alpha <= 0) continue;
         if(textured)alpha*=textureCoverage(brush,x,y);
         if(alpha<=0)continue;
@@ -140,7 +173,7 @@ void stamp(Image& target, const Brush& brush, Point p) {
             pixel.a = byte(f(pixel.a) * (1-alpha*f(brush.color.a)));
             if (!pixel.a) pixel = {};
         } else {
-            pixel = over(pixel,brush.color,alpha);
+            pixel = over(pixel,paintColor,alpha);
         }
     }
 }
@@ -158,17 +191,18 @@ void rasterize(Image& target,const Stroke& s){
     stamp(target,s.brush,s.points.front());
     for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i]);
 }
-void validate(Stroke& s, const Image& target) {
+void validate(Stroke& s, int width,int height) {
     if (s.points.empty() || s.points.size()>maxPoints) throw std::invalid_argument("invalid stroke point count");
     if (!std::isfinite(s.brush.size)) throw std::invalid_argument("invalid brush size");
-    s.brush.size=std::clamp(s.brush.size,1.0f,500.0f);
+    s.brush.size=std::clamp(s.brush.size,1.0f,imageTip(s.brush)?2000.f:500.f);
     s.brush.softness=unit(s.brush.softness);
     s.brush.flow=unit(s.brush.flow);
     auto& b=s.brush;
-    if(b.tip<BrushTip::Round||b.tip>BrushTip::Diamond||
+    if(b.tip<BrushTip::Round||b.tip>BrushTip::ImageColor||
        b.texture<BrushTexture::Solid||b.texture>BrushTexture::Fabric||
        b.pressureCurve<PressureCurve::Linear||b.pressureCurve>PressureCurve::Firm)
         throw std::invalid_argument("invalid brush option");
+    if(imageTip(b)!=(b.image.get()!=nullptr))throw std::invalid_argument("brush image does not match tip");
     if(!std::isfinite(b.rotation))throw std::invalid_argument("invalid brush rotation");
     b.rotation=std::fmod(b.rotation,360.f);
     b.aspect=std::max(.1f,unit(b.aspect));
@@ -176,7 +210,7 @@ void validate(Stroke& s, const Image& target) {
     b.sizePressure=unit(b.sizePressure);b.flowPressure=unit(b.flowPressure);
     b.textureAmount=unit(b.textureAmount);
     for(auto& p:s.points) {
-        if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>target.width()||p.y>target.height())
+        if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>width||p.y>height)
             throw std::invalid_argument("point outside canvas");
         p.pressure=unit(p.pressure);
     }
@@ -254,6 +288,37 @@ Brush makeBrushPreset(std::string_view id,Pixel color){
     throw std::invalid_argument("unknown brush preset");
 }
 
+BrushImage::BrushImage(Image image){
+    if(image.width()>maxDimension||image.height()>maxDimension)
+        throw std::invalid_argument("brush image exceeds 512 pixels");
+    image_=std::make_shared<const Image>(std::move(image));
+}
+bool BrushImage::operator==(const BrushImage& other)const{
+    if(image_==other.image_)return true;
+    return image_&&other.image_&&image_->width()==other.image_->width()&&
+           image_->height()==other.image_->height()&&image_->pixels()==other.image_->pixels();
+}
+Brush makeImageBrush(Image image,ImageBrushMode mode,Pixel color){
+    if(mode<ImageBrushMode::AlphaMask||mode>ImageBrushMode::ColorStamp)
+        throw std::invalid_argument("invalid image brush mode");
+    Brush brush;
+    brush.size=static_cast<float>(std::max(image.width(),image.height()));
+    brush.color=color;brush.softness=0;
+    brush.tip=mode==ImageBrushMode::ColorStamp?BrushTip::ImageColor:BrushTip::ImageMask;
+    if(mode!=ImageBrushMode::ColorStamp){
+        for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+            auto& p=image.at(x,y);
+            if(mode==ImageBrushMode::LuminanceMask)
+                p.a=byte(f(p.a)*(1-(.2126f*f(p.r)+.7152f*f(p.g)+.0722f*f(p.b))));
+            p.r=p.g=p.b=0;
+        }
+    }else{
+        brush.spacing=1;brush.usePressure=false;
+    }
+    brush.image=BrushImage(std::move(image));
+    return brush;
+}
+
 Image::Image(int w,int h,Pixel fill):width_(w),height_(h),pixels_(count(w,h),fill){}
 Pixel& Image::at(int x,int y) {
     if(x<0||y<0||x>=width_||y>=height_) throw std::out_of_range("pixel outside image");
@@ -272,7 +337,18 @@ Rect Image::alphaBounds() const noexcept {
     return bounds.empty()?Rect{}:bounds;
 }
 bool PieceKey::operator<(const PieceKey& o) const {return std::tie(catalog,category,id)<std::tie(o.catalog,o.category,o.id);}
-Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){changed();}
+Layer::Layer(int w,int h,Blend b):width_(w),height_(h),blend_(b){count(w,h);changed();}
+const Image& Layer::raster()const{
+    if(!raster_)raster_.emplace(width_,height_);
+    return *raster_;
+}
+Image& Layer::writableRaster(){
+    if(!raster_)raster_.emplace(width_,height_);
+    return *raster_;
+}
+std::size_t Layer::allocatedRasterBytes()const noexcept{
+    return raster_?raster_->pixels().size()*sizeof(Pixel):0;
+}
 void Layer::changed() noexcept{revision_=avatar::revision();}
 void Layer::setOpacity(float value){value=unit(value);if(opacity_!=value){opacity_=value;changed();}}
 void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;changed();}}
@@ -281,24 +357,25 @@ void Layer::setVisible(bool value) noexcept{if(visible_!=value){visible_=value;c
 void Layer::include(const Brush& brush,Point p){
     const float radius=(std::max(.5f,brush.size*.5f)+.5f)*tipExtent(brush)+2;
     Rect region{std::max(0,static_cast<int>(std::floor(p.x-radius))),std::max(0,static_cast<int>(std::floor(p.y-radius))),
-                std::min(raster_.width(),static_cast<int>(std::ceil(p.x+radius+1))),
-                std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
+                std::min(width_,static_cast<int>(std::ceil(p.x+radius+1))),
+                std::min(height_,static_cast<int>(std::ceil(p.y+radius+1)))};
     affected_=unite(affected_,region);
 }
 void Layer::beginStroke(Brush brush,Point point){
     if(active_)throw std::logic_error("stroke already active");
-    Stroke s{brush,{point}};validate(s,raster_);
+    Stroke s{brush,{point}};validate(s,width_,height_);
     std::size_t n=committedPoints_+1;
     if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
-    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
+    auto& target=writableRaster();
+    active_=std::move(s);stamp(target,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
 }
 void Layer::appendPoint(Point point){
     if(!active_)throw std::logic_error("no active stroke");
-    Stroke next{active_->brush,{point}};validate(next,raster_);
+    Stroke next{active_->brush,{point}};validate(next,width_,height_);
     std::size_t n=committedPoints_+active_->points.size()+1;
     if(n>maxPoints)throw std::length_error("layer painting history full");
     Point prev=active_->points.back();active_->points.push_back(next.points.front());
-    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
+    segment(*raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
 }
 void Layer::endStroke(){
     if(!active_)throw std::logic_error("no active stroke");
@@ -308,22 +385,23 @@ void Layer::cancelStroke(){if(active_){active_.reset();rebuild();}}
 
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
-    validate(s,raster_);
+    validate(s,width_,height_);
     std::size_t points=s.points.size()+committedPoints_;
     if(history_.size()>=maxStrokes||points>maxPoints) throw std::length_error("layer painting history full");
+    auto& target=writableRaster();
     history_.push_back(std::move(s));
     redo_.clear();
     committedPoints_=points;
-    rasterize(raster_,history_.back());
+    rasterize(target,history_.back());
     for(auto p:history_.back().points)include(history_.back().brush,p);
     changed();
 }
 void Layer::rebuild() {
     for(int y=affected_.y0;y<affected_.y1;++y)
-        std::fill(raster_.data()+static_cast<std::size_t>(y)*raster_.width()+affected_.x0,
-                  raster_.data()+static_cast<std::size_t>(y)*raster_.width()+affected_.x1,Pixel{});
+        std::fill(raster_->data()+static_cast<std::size_t>(y)*width_+affected_.x0,
+                  raster_->data()+static_cast<std::size_t>(y)*width_+affected_.x1,Pixel{});
     affected_={};
-    for(const auto& s:history_){rasterize(raster_,s);for(auto p:s.points)include(s.brush,p);}
+    for(const auto& s:history_){rasterize(*raster_,s);for(auto p:s.points)include(s.brush,p);}
     changed();
 }
 bool Layer::undo(){
@@ -334,7 +412,7 @@ bool Layer::undo(){
 bool Layer::redo(){
     if(active_)throw std::logic_error("stroke active");
     if(redo_.empty()) return false;
-    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
+    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(*raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
 }
 Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(source)),editableMask_(std::move(mask)){
     validateMask(source_,editableMask_);

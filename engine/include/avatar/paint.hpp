@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,7 +47,20 @@ enum class Channel { Drawing, Texture, Shadow, Light };
 
 struct Point { float x{}, y{}, pressure{1}; };
 
-enum class BrushTip { Round, Square, Diamond };
+enum class BrushTip { Round, Square, Diamond, ImageMask, ImageColor };
+enum class ImageBrushMode { AlphaMask, LuminanceMask, ColorStamp };
+
+// Immutable shared artwork: copies of a brush or stroke share its source.
+class BrushImage {
+public:
+    static constexpr int maxDimension=512;
+    BrushImage()=default;
+    explicit BrushImage(Image image);
+    const Image* get() const noexcept {return image_.get();}
+    bool operator==(const BrushImage& other) const;
+private:
+    std::shared_ptr<const Image> image_;
+};
 enum class BrushTexture { Solid, Grain, Chalk, Fabric };
 enum class PressureCurve { Linear, Soft, Firm };
 
@@ -66,12 +80,14 @@ struct Brush {
     BrushTexture texture{BrushTexture::Solid};
     float textureAmount{0};
     std::uint32_t textureSeed{0};
+    BrushImage image{};
     bool operator==(const Brush&) const = default;
 };
 
 struct BrushPreset { std::string_view id, label; Brush brush; };
 std::span<const BrushPreset> brushPresets() noexcept;
 Brush makeBrushPreset(std::string_view id, Pixel color);
+Brush makeImageBrush(Image image, ImageBrushMode mode, Pixel color={0,0,0,255});
 
 struct Stroke { Brush brush; std::vector<Point> points; };
 
@@ -103,7 +119,9 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
-    const Image& raster() const noexcept { return raster_; }
+    // Materialize an empty raster only on explicit access or first paint.
+    const Image& raster() const;
+    std::size_t allocatedRasterBytes() const noexcept;
     const std::vector<Stroke>& strokes() const noexcept { return history_; }
     std::uint64_t revision() const noexcept {return revision_;}
     Rect affectedBounds() const noexcept {return affected_;}
@@ -112,7 +130,9 @@ private:
     void rebuild();
     void include(const Brush& brush,Point point);
     void changed() noexcept;
-    Image raster_;
+    Image& writableRaster();
+    int width_,height_;
+    mutable std::optional<Image> raster_;
     Blend blend_;
     float opacity_{1},blur_{0};
     bool visible_{true};

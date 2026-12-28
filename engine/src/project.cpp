@@ -139,27 +139,27 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
         std::filesystem::rename(temp,path);
     }catch(...){std::error_code ec;std::filesystem::remove(temp,ec);throw;}
 }
-std::string strokeText(const Stroke& stroke){
+std::string strokeText(const Stroke& stroke,int imageId){
     const auto& b=stroke.brush;
     std::string s=color(b.color)+","+value(b.size)+","+value(b.softness)+","+value(b.flow)+","+value(b.erase)+","+value(b.usePressure);
     s+=","+value(static_cast<int>(b.tip))+","+value(b.aspect)+","+value(b.rotation)+","+value(b.spacing)
        +","+value(static_cast<int>(b.pressureCurve))+","+value(b.sizePressure)+","+value(b.flowPressure)
-       +","+value(static_cast<int>(b.texture))+","+value(b.textureAmount)+","+value(b.textureSeed);
+       +","+value(static_cast<int>(b.texture))+","+value(b.textureAmount)+","+value(b.textureSeed)+","+value(imageId);
     for(auto p:stroke.points)s+=";"+value(p.x)+","+value(p.y)+","+value(p.pressure);
     return s;
 }
-Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,bool extended=false){
+Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr){
     auto parts=split(s,';');if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
     auto head=split(parts[0],',');Stroke stroke;auto& b=stroke.brush;
     if(legacy){
         if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
         b={legacyColor,number<float>(head[0])*scale,number<float>(head[1]),number<float>(head[2]),boolean(head[3]),false};
     }else{
-        if(head.size()!=(extended?16u:6u))throw std::runtime_error("invalid native stroke");
+        if(head.size()!=(version==3?17u:version==2?16u:6u))throw std::runtime_error("invalid native stroke");
         b={pixel(head[0]),number<float>(head[1]),number<float>(head[2]),number<float>(head[3]),boolean(head[4]),boolean(head[5])};
-        if(extended){
+        if(version>=2){
             auto tip=number<int>(head[6]),curve=number<int>(head[10]),texture=number<int>(head[13]);
-            if(tip<0||tip>2||curve<0||curve>2||texture<0||texture>3)
+            if(tip<0||tip>(version==3?4:2)||curve<0||curve>2||texture<0||texture>3)
                 throw std::runtime_error("invalid brush option");
             b.tip=static_cast<BrushTip>(tip);b.aspect=number<float>(head[7]);
             b.rotation=number<float>(head[8]);b.spacing=number<float>(head[9]);
@@ -167,6 +167,15 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,b
             b.sizePressure=number<float>(head[11]);b.flowPressure=number<float>(head[12]);
             b.texture=static_cast<BrushTexture>(texture);b.textureAmount=number<float>(head[14]);
             b.textureSeed=number<std::uint32_t>(head[15]);
+            if(version==3){
+                int id=number<int>(head[16]);
+                if(id<0||((tip>=3)!=(id!=0)))throw std::runtime_error("invalid brush image reference");
+                if(id){
+                    auto it=images->find(id);
+                    if(it==images->end())throw std::runtime_error("missing brush image");
+                    b.image=it->second;
+                }
+            }
         }
     }
     for(std::size_t i=1;i<parts.size();++i){
@@ -182,7 +191,7 @@ void warn(ProjectLoadReport& report,std::string s){if(report.warnings.size()<100
 }
 void CharacterEngine::saveProject(const std::filesystem::path& destination)const{
     Records r;
-    r["format"]="avatar-native-2";r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
+    r["format"]="avatar-native-3";r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
     for(auto mode:{Mode::Portrait,Mode::WholeBody}){
         auto s=states_[mi(mode)];normalize(s);auto p=prefix(mode);
         fields(s,[&](const char* name,const auto& v){r[p+name]=value(v);});
@@ -196,6 +205,21 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
         auto valid=normalize(f);
         finishFields(valid,[&](const char* name,auto v){r[p+name]=value(v);});
     }
+    // Embed each immutable image once, shared among all referencing strokes.
+    std::map<const Image*,int> imageIds;
+    std::size_t embeddedBytes=0;
+    auto imageId=[&](const BrushImage& brush){
+        const auto* image=brush.get();if(!image)return 0;
+        auto found=imageIds.find(image);if(found!=imageIds.end())return found->second;
+        int id=static_cast<int>(imageIds.size()+1);
+        static_assert(sizeof(Pixel)==4);
+        const auto bytes=image->pixels().size()*sizeof(Pixel);
+        if(embeddedBytes+bytes*2>maxProject)throw std::runtime_error("embedded brush images exceed project size limit");
+        embeddedBytes+=bytes*2;
+        std::string_view raw(reinterpret_cast<const char*>(image->pixels().data()),bytes);
+        r["brushImage."+std::to_string(id)]=value(image->width())+","+value(image->height())+","+encode(raw);
+        imageIds.emplace(image,id);return id;
+    };
     for(const auto& [key,loaded]:loaded_){
         if(!loaded.edited)continue;
         auto p=piecePrefix(key.mode,key.category,key.filename);
@@ -206,7 +230,7 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             if(layer.strokeActive())throw std::logic_error("finish active stroke before saving");
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
-            int s=0;for(const auto& stroke:layer.strokes())r[l+".stroke."+std::to_string(++s)]=strokeText(stroke);
+            int s=0;for(const auto& stroke:layer.strokes())r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image));
         }
     }
     saveRecords(destination,r);
@@ -218,7 +242,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.cacheBudget_=cacheBudget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2")){
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3")){
+        const int version=*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -226,6 +251,26 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             fields(s,[&](const char* name,auto& v){readValue(v,required(p+name));});normalize(s);
             for(int i=1;i<=14;++i){auto& token=required(p+"part"+std::to_string(i));s.selected[i-1]=token=="-"?0:ordinal(next.catalog_,mode,categoryFrom(i),token);}
             if(!s.selected[0]&&!next.catalog_.list(mode,Category::Body).empty())throw std::runtime_error("body missing from project selection");
+        }
+        std::map<int,BrushImage> images;
+        for(const auto& [key,v]:r){
+            if(!key.starts_with("brushImage."))continue;
+            if(version!=3)throw std::runtime_error("unexpected brush image in old format");
+            int id=number<int>(std::string_view(key).substr(11));
+            auto parts=split(v,',');
+            if(id<=0||parts.size()!=3)throw std::runtime_error("invalid embedded brush image");
+            int w=number<int>(parts[0]),h=number<int>(parts[1]);
+            if(w<1||h<1||w>BrushImage::maxDimension||h>BrushImage::maxDimension||
+               parts[2].size()!=static_cast<std::size_t>(w)*h*8)
+                throw std::runtime_error("invalid embedded brush dimensions");
+            auto raw=decode(parts[2]);
+            Image image(w,h);
+            for(std::size_t i=0;i<image.pixels().size();++i){
+                auto u=[&](std::size_t n){return static_cast<std::uint8_t>(raw[i*4+n]);};
+                image.data()[i]={u(0),u(1),u(2),u(3)};
+            }
+            if(!images.emplace(id,BrushImage(std::move(image))).second)
+                throw std::runtime_error("duplicate embedded brush ID");
         }
         // Parse piece records, then replay in numeric order rather than lexical order.
         struct LayerRecords{std::string header;std::map<int,std::string> strokes;};
@@ -264,7 +309,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
                 int expected=1;
-                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,*format=="avatar-native-2"));}
+                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images));}
             }
         }
     }else{

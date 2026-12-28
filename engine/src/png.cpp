@@ -18,7 +18,8 @@ std::runtime_error failure(const Png& png) {
 }
 }
 static_assert(sizeof(Pixel)==4);
-Image loadPng(const std::filesystem::path& path) {
+Image loadPng(const std::filesystem::path& path,int maxDimension) {
+    if(maxDimension<1||maxDimension>8192)throw std::invalid_argument("invalid PNG dimension limit");
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
     if(!stream) throw std::runtime_error("cannot open PNG");
     auto size=stream.tellg();
@@ -30,12 +31,15 @@ Image loadPng(const std::filesystem::path& path) {
     Png png;
     if(!png_image_begin_read_from_memory(&png.image,bytes.data(),bytes.size()))
         throw failure(png);
-    if(png.image.width>8192 || png.image.height>8192 || !png.image.width || !png.image.height)
+    if(png.image.width>static_cast<unsigned>(maxDimension) || png.image.height>static_cast<unsigned>(maxDimension) || !png.image.width || !png.image.height)
         throw std::runtime_error("PNG dimensions exceed engine limits");
     Image image(static_cast<int>(png.image.width),static_cast<int>(png.image.height));
     png.image.format=PNG_FORMAT_RGBA;
     if(!png_image_finish_read(&png.image,nullptr,image.data(),0,nullptr)) throw failure(png);
     return image;
+}
+Brush loadImageBrush(const std::filesystem::path& path,ImageBrushMode mode,Pixel color){
+    return makeImageBrush(loadPng(path,BrushImage::maxDimension),mode,color);
 }
 void savePng(const std::filesystem::path& path,const Image& image) {
     Png png;

@@ -93,7 +93,7 @@ MemoryStats CharacterEngine::memoryStats()const noexcept{
         stats.sourceBytes+=piece.source().pixels().size()*sizeof(Pixel);
         stats.maskBytes+=piece.editableMaskBytes();
         for(const auto& [ch,layer]:piece.layers()){
-            stats.paintBytes+=layer.allocatedRasterBytes();
+            stats.paintBytes+=layer.allocatedRasterBytes()+layer.rasterPatchBytes();
             stats.historyCacheBytes+=layer.historyCacheBytes();
         }
     }

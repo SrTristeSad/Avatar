@@ -197,6 +197,44 @@ int main(){
     auto& softLayer=softReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
     CHECK(softLayer.strokes().size()==8&&softLayer.strokes()[4].transform->sampling==TransformSampling::Nearest&&softLayer.strokes()[7].transform->sampling==TransformSampling::Bilinear);
     CHECK(softLayer.raster().pixels()==selectedLayer.raster().pixels()&&softReload.engine().render().pixels()==gesturePreview.pixels());
+    // Copy paint across channels and pieces; the clipboard is not part of the project.
+    CHECK(selectionEditor.refineCurrentSelection(SelectionRefinement::Grow,2)&&!selectionEditor.dirty());
+    auto expectedCrop=selectedLayer.copySelection(selectionEditor.selection());
+    CHECK(expectedCrop&&selectionEditor.copyCurrentSelection()&&!selectionEditor.dirty());
+    CHECK(selectionEditor.clipboardBounds().width()==expectedCrop->image->width());
+    auto rasterBeforeCopy=selectedLayer.raster().pixels();
+    selectionEditor.setChannel(Channel::Texture);
+    CHECK(selectionEditor.pasteClipboard()&&selectionEditor.dirty());
+    auto& textureLayer=selectionEditor.engine().editedPiece(Category::Outfit)->layer(Channel::Texture);
+    auto& p1=*textureLayer.strokes().back().patch;
+    CHECK(p1.image->pixels()==expectedCrop->image->pixels()&&p1.x==expectedCrop->x&&p1.y==expectedCrop->y);
+    selectionEditor.setCategory(Category::Body);
+    selectionEditor.setChannel(Channel::Drawing);
+    CHECK(!selectionEditor.selection()&&selectionEditor.hasClipboard()&&selectionEditor.pasteClipboard());
+    auto& bodyLayer=selectionEditor.engine().editedPiece(Category::Body)->layer(Channel::Drawing);
+    CHECK(bodyLayer.strokes().back().patch->image==p1.image&&selectedLayer.raster().pixels()==rasterBeforeCopy);
+    auto bodyRaster=bodyLayer.raster().pixels();
+    CHECK(selectionEditor.undo()&&bodyLayer.raster().alphaBounds().empty()&&selectionEditor.redo()&&bodyLayer.raster().pixels()==bodyRaster);
+    auto pastedFrame=selectionEditor.engine().render().pixels();
+    auto clipboardPath=t.path/"clipboard.avatar";selectionEditor.save(clipboardPath);
+    {std::ifstream in(clipboardPath);std::string line;int patchCount=0;bool v8=false;
+     while(std::getline(in,line)){if(line=="format=avatar-native-8")v8=true;if(line.starts_with("patchImage."))++patchCount;}
+     CHECK(v8&&patchCount==1);}
+    EditorSession clipboardReload(t.path,size);clipboardReload.open(clipboardPath);
+    CHECK(!clipboardReload.hasClipboard()&&clipboardReload.engine().render().pixels()==pastedFrame);
+    const auto& r1=clipboardReload.engine().editedPiece(Category::Outfit)->layer(Channel::Texture);
+    const auto& r2=clipboardReload.engine().editedPiece(Category::Body)->layer(Channel::Drawing);
+    CHECK(r1.strokes().back().patch->image==r2.strokes().back().patch->image&&r2.raster().pixels()==bodyRaster);
+    CHECK(loadPng(t.path/"assets"/modeDirectory(Mode::Portrait)/categoryDirectory(Category::Outfit)/"01.png").pixels()==Image(size,size,{255,255,0,255}).pixels());
+    // Bad references fail transactionally; prior loaded project survives.
+    auto corrupted=t.path/"bad-patch.avatar";
+    {std::ifstream in(clipboardPath);std::ofstream out(corrupted);std::string line;bool changed=false;
+     while(std::getline(in,line)){if(!changed){auto at=line.find("=patch,1,");if(at!=std::string::npos){line.replace(at,9,"=patch,999,");changed=true;}}out<<line<<'\n';}
+     CHECK(changed);}
+    bool badPatch=false;try{clipboardReload.open(corrupted);}catch(const std::runtime_error&){badPatch=true;}
+    CHECK(badPatch&&clipboardReload.engine().render().pixels()==pastedFrame);
+    auto encoded=encodePng(*p1.image);CHECK(decodePng(encoded).pixels()==p1.image->pixels());
+    bool limited=false;try{decodePng(encoded,8192,1);}catch(const std::runtime_error&){limited=true;}CHECK(limited);
     selectionReload.setPaintTool(PaintTool::MagicWand);selectionReload.fillOptions().tolerance=0;
     CHECK(selectionReload.wandAt(geometryView,220,240)&&selectionReload.selection()&&!selectionReload.dirty());
     selectionReload.setChannel(Channel::Shadow);CHECK(selectionReload.selection());

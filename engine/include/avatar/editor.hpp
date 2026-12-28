@@ -80,6 +80,11 @@ public:
     void selectAll();
     void clearSelection();
     void invertCurrentSelection();
+    bool refineCurrentSelection(SelectionRefinement operation,int radius);
+    bool copyCurrentSelection();
+    bool pasteClipboard();
+    bool hasClipboard()const noexcept{return clipboard_.has_value();}
+    Rect clipboardBounds()const noexcept;
     // Reject down events outside the artwork, clamp captured motion to it.
     bool beginStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,int x,int y,float pressure=1);
@@ -134,6 +139,7 @@ private:
     FillOptions fillOptions_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;
+    std::optional<RasterPatch> clipboard_;
     struct PendingShape {
         Brush brush;Point start,end;SelectionPtr selection;
         std::optional<SelectionTransform> initialTransform{},currentTransform{};

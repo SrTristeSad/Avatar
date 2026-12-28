@@ -274,7 +274,18 @@ void rasterizeTransform(detail::TiledRaster& target,const Stroke& stroke){
         if(p.a)target.set(x,run.y,over(target.at(x,run.y),p,1));
     }
 }
+Rect patchRegion(const RasterPatch& patch,int w,int h){
+    return intersect({patch.x,patch.y,patch.x+patch.image->width(),patch.y+patch.image->height()},{0,0,w,h});
+}
 void rasterize(detail::TiledRaster& target,const Stroke& s){
+    if(s.patch){
+        const auto& patch=*s.patch;auto area=patchRegion(patch,target.width(),target.height());
+        for(int y=area.y0;y<area.y1;++y)for(int x=area.x0;x<area.x1;++x){
+            auto p=patch.image->at(x-patch.x,y-patch.y);
+            if(p.a)target.set(x,y,over(target.at(x,y),p,1));
+        }
+        return;
+    }
     if(s.transform){rasterizeTransform(target,s);return;}
     if(!s.fill.empty()){
         for(auto run:s.fill)for(int x=run.x0;x<run.x1;++x){
@@ -315,6 +326,13 @@ void validate(Stroke& s,int width,int height){
     s.brush=checkedBrush(s.brush);
     if(s.selection&&(s.selection->width()!=width||s.selection->height()!=height||!s.selection->pixelCount()))
         throw std::invalid_argument("invalid stroke selection");
+    if(s.patch){
+        const auto& p=*s.patch;
+        if(!p.image||p.image->pixels().size()>maxPatchPixels||p.x<-8192||p.x>8192||p.y<-8192||p.y>8192||
+           !s.points.empty()||!s.fill.empty()||s.selection||s.transform||s.brush.image.get()||patchRegion(p,width,height).empty())
+            throw std::invalid_argument("invalid raster patch");
+        return;
+    }
     if(s.transform){
         if(!s.selection||!s.points.empty()||!s.fill.empty()||s.brush.image.get())throw std::invalid_argument("invalid transform operation");
         *s.transform=checkedTransform(*s.transform);
@@ -633,6 +651,49 @@ SelectionPtr invertSelection(const SelectionMask& mask){
     SelectionPtr view(&mask,[](const SelectionMask*){});
     return combineSelection(std::move(full),std::move(view),SelectionMode::Subtract);
 }
+namespace {
+SelectionPtr growMask(const SelectionMask& mask,int radius){
+    std::vector<FillSpan> result;
+    auto bounds=selectionBounds(mask);
+    if(bounds.empty())return rectangleSelection(mask.width(),mask.height(),{});
+    std::vector<int> reach(radius+1);
+    for(int i=0;i<=radius;++i)reach[i]=static_cast<int>(std::floor(std::sqrt(radius*radius-i*i)));
+    std::vector<std::pair<int,int>> intervals;
+    for(int y=std::max(0,bounds.y0-radius);y<std::min(mask.height(),bounds.y1+radius);++y){
+        intervals.clear();
+        for(int sy=std::max(0,y-radius);sy<=std::min(mask.height()-1,y+radius);++sy){
+            int dx=reach[std::abs(sy-y)];
+            for(auto run:mask.row(sy))intervals.emplace_back(std::max(0,run.x0-dx),std::min(mask.width(),run.x1+dx));
+        }
+        std::sort(intervals.begin(),intervals.end());
+        for(auto [x0,x1]:intervals){
+            if(!result.empty()&&result.back().y==y&&x0<=result.back().x1)result.back().x1=std::max(result.back().x1,x1);
+            else{
+                if(result.size()>=maxFillSpans)throw std::length_error("refined selection too fragmented");
+                result.push_back({y,x0,x1});
+            }
+        }
+    }
+    return std::make_shared<SelectionMask>(mask.width(),mask.height(),std::move(result));
+}
+SelectionPtr shrinkMask(const SelectionMask& mask,int radius){
+    // Outside the artwork is unselected; strip the canvas edge as well as holes.
+    auto inner=rectangleSelection(mask.width(),mask.height(),{radius,radius,mask.width()-radius,mask.height()-radius});
+    if(!inner->pixelCount()||!mask.pixelCount())return rectangleSelection(mask.width(),mask.height(),{});
+    auto outside=invertSelection(mask);
+    auto grown=growMask(*outside,radius);
+    return combineSelection(std::move(inner),std::move(grown),SelectionMode::Subtract);
+}
+}
+SelectionPtr refineSelection(const SelectionMask& mask,SelectionRefinement operation,int radius){
+    if(radius<1||radius>32||operation<SelectionRefinement::Grow||operation>SelectionRefinement::Smooth)
+        throw std::invalid_argument("invalid selection refinement");
+    if(operation==SelectionRefinement::Grow)return growMask(mask,radius);
+    if(operation==SelectionRefinement::Shrink)return shrinkMask(mask,radius);
+    // Opening removes small protrusions; closing fills narrow gaps. Mask remains binary.
+    auto opened=growMask(*shrinkMask(mask,radius),radius);
+    return shrinkMask(*growMask(*opened,radius),radius);
+}
 Rect selectionBounds(const SelectionMask& mask)noexcept{
     Rect r{};for(auto run:mask.spans())r=unite(r,{run.x0,run.y,run.x1,run.y+1});return r;
 }
@@ -730,6 +791,7 @@ void Layer::include(const Brush& brush,Point p){
     affected_=unite(affected_,region);
 }
 void Layer::include(const Stroke& stroke){
+    if(stroke.patch)affected_=unite(affected_,patchRegion(*stroke.patch,raster_.width(),raster_.height()));
     if(stroke.transform){
         TransformMap mapping(*stroke.selection,*stroke.transform);
         affected_=unite(affected_,mapping.source);
@@ -859,9 +921,67 @@ Image Layer::previewTransform(SelectionPtr selection,SelectionTransform transfor
         raster_=std::move(original);affected_=before;changed();return image;
     }catch(...){raster_=std::move(original);affected_=before;changed();throw;}
 }
+std::optional<RasterPatch> Layer::copySelection(SelectionPtr selection)const{
+    if(active_)throw std::logic_error("stroke active");
+    if(selection&&(selection->width()!=raster_.width()||selection->height()!=raster_.height()))
+        throw std::invalid_argument("selection canvas mismatch");
+    if(!selection)selection=rectangleSelection(raster_.width(),raster_.height(),affected_);
+    Rect bounds{};
+    for(auto run:selection->spans()){
+        if(run.y<affected_.y0||run.y>=affected_.y1)continue;
+        for(int x=std::max(run.x0,affected_.x0);x<std::min(run.x1,affected_.x1);++x)
+            if(raster_.at(x,run.y).a)bounds=unite(bounds,{x,run.y,x+1,run.y+1});
+    }
+    if(bounds.empty())return {};
+    if(static_cast<std::size_t>(bounds.width())*bounds.height()>maxPatchPixels)throw std::length_error("copied paint area too large");
+    Image crop(bounds.width(),bounds.height());
+    for(int y=bounds.y0;y<bounds.y1;++y)for(auto run:selection->row(y))
+        for(int x=std::max(run.x0,bounds.x0);x<std::min(run.x1,bounds.x1);++x)
+            crop.at(x-bounds.x0,y-bounds.y0)=raster_.at(x,y);
+    return RasterPatch{std::make_shared<const Image>(std::move(crop)),bounds.x0,bounds.y0};
+}
+bool Layer::pastePatch(RasterPatch patch){
+    if(active_)throw std::logic_error("stroke active");
+    if(!patch.image)return false;
+    if(patch.x<-8192||patch.x>8192||patch.y<-8192||patch.y>8192||patch.image->pixels().size()>maxPatchPixels)
+        throw std::invalid_argument("invalid raster patch");
+    auto area=patchRegion(patch,raster_.width(),raster_.height());
+    if(area.empty())return false;
+    bool visible=false;
+    for(int y=area.y0;y<area.y1&&!visible;++y)
+        for(int x=area.x0;x<area.x1;++x)if(patch.image->at(x-patch.x,y-patch.y).a){visible=true;break;}
+    if(!visible)return false;
+    Stroke s;s.patch=std::move(patch);paint(std::move(s));return true;
+}
+std::size_t Layer::rasterPatchBytes()const noexcept{
+    // Fixed array avoids allocating from the noexcept memory-statistics path.
+    std::array<const Image*,maxStrokes> seen{};std::size_t n=0,bytes=0;
+    auto add=[&](const std::vector<Stroke>& strokes){
+        for(const auto& s:strokes)if(s.patch){
+            const auto* image=s.patch->image.get();
+            if(std::find(seen.begin(),seen.begin()+n,image)==seen.begin()+n){
+                if(n<seen.size())seen[n++]=image;
+                bytes+=image->pixels().size()*sizeof(Pixel);
+            }
+        }
+    };
+    add(history_);add(redo_);return bytes;
+}
+void Layer::checkPatchBudget(const std::optional<RasterPatch>& patch)const{
+    if(!patch)return;
+    std::array<const Image*,maxStrokes+1> seen{};std::size_t n=1,bytes=patch->image->pixels().size()*sizeof(Pixel);
+    seen[0]=patch->image.get();
+    for(const auto& s:history_)if(s.patch){
+        const auto* image=s.patch->image.get();
+        if(std::find(seen.begin(),seen.begin()+n,image)==seen.begin()+n){
+            seen[n++]=image;bytes+=image->pixels().size()*sizeof(Pixel);
+        }
+    }
+    if(bytes>maxLayerPatchBytes)throw std::length_error("layer raster patch memory limit");
+}
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
-    validate(s,raster_.width(),raster_.height());checkSelectionBudget(s.selection);
+    validate(s,raster_.width(),raster_.height());checkSelectionBudget(s.selection);checkPatchBudget(s.patch);
     std::size_t points=s.points.size()+committedPoints_;
     if(history_.size()>=maxStrokes||points>maxPoints||s.fill.size()>maxLayerFillSpans-committedFillSpans_) throw std::length_error("layer painting history full");
     const auto index=history_.size();

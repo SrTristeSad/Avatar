@@ -229,6 +229,31 @@ void EditorSession::invertCurrentSelection(){
     cancelStroke();int size=engine_.canvasSize();
     selection_=selection_?invertSelection(*selection_):rectangleSelection(size,size,{});
 }
+bool EditorSession::refineCurrentSelection(SelectionRefinement operation,int radius){
+    if(!selection_)return false;
+    cancelStroke();
+    auto refined=refineSelection(*selection_,operation,radius);
+    if(refined->spans()==selection_->spans())return false;
+    selection_=std::move(refined);return true;
+}
+Rect EditorSession::clipboardBounds()const noexcept{
+    if(!clipboard_)return {};
+    const auto& p=*clipboard_;
+    return {p.x,p.y,p.x+p.image->width(),p.y+p.image->height()};
+}
+bool EditorSession::copyCurrentSelection(){
+    if(strokeActive()||!canPaint()||!layerVisible()||!existingLayer())return false;
+    auto crop=existingLayer()->copySelection(selection_);
+    if(!crop)return false;
+    clipboard_=std::move(crop);return true;
+}
+bool EditorSession::pasteClipboard(){
+    if(strokeActive()||!canPaint()||!layerVisible()||!clipboard_)return false;
+    int size=engine_.canvasSize();
+    auto next=rectangleSelection(size,size,clipboardBounds());
+    if(!next->pixelCount()||!layer().pastePatch(*clipboard_))return false;
+    selection_=std::move(next);markDirty();return true;
+}
 bool EditorSession::wandAt(Rect viewport,int x,int y){
     if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
     auto p=point(viewport,x,y,1);int size=engine_.canvasSize();

@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -93,6 +93,7 @@ struct App{
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
     SelectionTransform transformSettings{0,0,0,1,1,TransformSampling::Bilinear};
     SelectionPtr transformSelectionToken;
+    int refineRadius{4};
     int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
     std::optional<Image> brushPreviewImage;
     CanvasViewport view;
@@ -209,7 +210,7 @@ struct App{
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
         combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -250,7 +251,7 @@ struct App{
         button(InvertSelectionBtn,24,170,323,150,L"Inverter");
         button(ClearSelectionBtn,24,12,359,308,L"Desmarcar (Ctrl+D)");
         add(SelectionInfo,24,12,402,308,19,L"STATIC",L"Sem seleção",SS_LEFT);
-        label(24,12,428,308,L"Use o pincel ou balde dentro da região.");
+        button(RefinePanelBtn,24,12,432,308,L"Refinar seleção / copiar pintura…");
         label(25,12,171,308,L"Arraste a seleção ou seus controles.");
         slider(TransformAngle,25,203,L"Rotação (-180° a 180°)",360);
         slider(TransformScaleX,25,255,L"Escala horizontal (10–400%)",390);
@@ -261,6 +262,15 @@ struct App{
         combo(TransformSamplingBox,25,12,423,308);
         item(TransformSamplingBox,L"Suave (bilinear)");item(TransformSamplingBox,L"Pixel (vizinho mais próximo)");choose(TransformSamplingBox,0);
         label(25,12,459,308,L"Prévia do canal ativo; Esc para cancelar.");
+        slider(RefineRadius,26,171,L"Raio do refinamento (1–32 px)",31);slide(RefineRadius,refineRadius-1);
+        add(RefineRadiusInfo,26,12,219,308,19,L"STATIC",L"Raio: 4 px",SS_LEFT);
+        button(SelectGrow,26,12,247,150,L"Expandir");button(SelectShrink,26,170,247,150,L"Contrair");
+        button(SelectSmooth,26,12,282,308,L"Suavizar contorno");
+        label(26,12,328,308,L"Copiar somente a pintura do canal ativo.");
+        button(CopyPaint,26,12,354,150,L"Copiar (Ctrl+C)");button(PastePaint,26,170,354,150,L"Colar (Ctrl+V)");
+        add(ClipboardInfo,26,12,391,308,19,L"STATIC",L"Área de transferência vazia",SS_LEFT);
+        label(26,12,424,308,L"Colar mantém as coordenadas do original.");
+        label(26,12,448,308,L"Use Transformar para ajustar a posição.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -468,6 +478,12 @@ struct App{
         EnableWindow(control(InvertSelectionBtn),static_cast<bool>(mask));
         bool enabled=mask&&mask->pixelCount()&&session->canPaint()&&session->layerVisible();
         for(int id:{TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformSamplingBox})EnableWindow(control(id),enabled);
+        for(int id:{SelectGrow,SelectShrink,SelectSmooth,RefineRadius})EnableWindow(control(id),mask&&session->canPaint());
+        bool editable=session->canPaint()&&session->layerVisible();
+        EnableWindow(control(CopyPaint),editable&&(!mask||mask->pixelCount()));
+        EnableWindow(control(PastePaint),editable&&session->hasClipboard());
+        auto b=session->clipboardBounds();
+        setText(ClipboardInfo,session->hasClipboard()?L"Pintura copiada: "+std::to_wstring(b.width())+L" × "+std::to_wstring(b.height())+L" px":L"Área de transferência vazia");
         syncTransform();
     }
     void syncPaint(){
@@ -774,6 +790,23 @@ struct App{
                 else MessageBeep(MB_OK);
                 InvalidateRect(canvas,nullptr,FALSE);return;
             case TransformReset:resetTransformSettings();syncTransform();requestFrame();return;
+            case RefinePanelBtn:session->cancelStroke();resetTransformSettings();paintPanel=6;choose(PaintPanel,6);layout();syncPaint();requestFrame();return;
+            case SelectGrow:case SelectShrink:case SelectSmooth:
+                if(session->refineCurrentSelection(id==SelectGrow?SelectionRefinement::Grow:id==SelectShrink?SelectionRefinement::Shrink:SelectionRefinement::Smooth,refineRadius)){
+                    syncSelection();requestFrame();
+                }
+                return;
+            case CopyPaint:
+                if(tab==2){if(!session->copyCurrentSelection())MessageBeep(MB_OK);else if(!session->strokeActive()){resetTransformSettings();requestFrame();}syncSelection();}
+                return;
+            case PastePaint:
+                if(tab==2){
+                    if(session->pasteClipboard()){
+                        resetTransformSettings();session->setPaintTool(PaintTool::TransformMove);
+                        paintPanel=5;choose(PaintPanel,5);layout();syncPaint();requestFrame();
+                    }else MessageBeep(MB_OK);
+                }
+                return;
             case SelectAllBtn:session->selectAll();syncSelection();requestFrame();return;
             case InvertSelectionBtn:session->invertCurrentSelection();syncSelection();requestFrame();return;
             case ClearSelectionBtn:session->clearSelection();syncSelection();requestFrame();return;
@@ -811,6 +844,7 @@ struct App{
             case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();requestFrame();return;
             case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();requestFrame();return;
             case TransformScaleY:transformSettings.scaleY=(n+10)/100.f;syncTransform();requestFrame();return;
+            case RefineRadius:refineRadius=n+1;setText(RefineRadiusInfo,L"Raio: "+std::to_wstring(refineRadius)+L" px");return;
             case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
@@ -980,7 +1014,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(hwnd,show);UpdateWindow(hwnd);
         ACCEL bindings[]={{FVIRTKEY|FCONTROL,'Z',Undo},{FVIRTKEY|FCONTROL,'Y',Redo},
             {FVIRTKEY|FCONTROL|FSHIFT,'Z',Redo},{FVIRTKEY|FCONTROL,'S',Save},
-            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn},{FVIRTKEY,VK_ESCAPE,CancelTransform}};
+            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn},{FVIRTKEY|FCONTROL,'C',CopyPaint},{FVIRTKEY|FCONTROL,'V',PastePaint},{FVIRTKEY,VK_ESCAPE,CancelTransform}};
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){

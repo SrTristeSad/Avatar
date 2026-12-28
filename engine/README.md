@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 21, 0.21.0)
+# Avatar Studio Native — núcleo C++ (etapa 22, 0.22.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -816,10 +816,50 @@ com uma mesa digitalizadora e driver Windows Ink.
   restauração em exceção, geometria das alças, equivalência entre
   prévia e confirmação, cancelamento e reabertura de projeto misto v7.
 
+## Refinamento de seleção e área de transferência (etapa 22)
+
+- Painel Refinar / copiar com raio em pixels nativos (1–32). Expandir
+  e contrair usam morfologia circular sobre os segmentos de seleção,
+  recortados pelo canvas; para contração, o exterior é não selecionado.
+  Suavizar regulariza o contorno com abertura seguida de fechamento,
+  removendo saliências e preenchendo pequenas falhas. A máscara permanece
+  binária: não é difusão de alfa (feather). Refinar não altera a pintura
+  nem marca o projeto como modificado.
+- Ctrl+C copia exclusivamente a pintura já aplicada no canal ativo,
+  dentro da seleção; sem seleção, copia toda a pintura do canal.
+  Uma cópia vazia não substitui a anterior. O recorte usa os limites
+  dos pixels não transparentes, respeita os furos da seleção e mantém
+  RGBA. A imagem imutável é compartilhada; mudanças na origem não
+  alteram o que foi copiado. Não copia o material PNG, efeitos ou a
+  composição final.
+- Ctrl+V cola nas coordenadas originais do canvas, independentemente da
+  seleção anterior do destino, inclusive entre canais, peças e catálogos.
+  O resultado é limitado pelo canvas e pela máscara do material na
+  composição. A região retangular colada vira a seleção atual e a
+  interface abre Transformar para mover, escalar ou rotacionar.
+  Uma colagem é um único passo no histórico do destino; a origem
+  permanece intacta. A área de transferência é interna à sessão,
+  não é um clipboard de imagens do Windows e não é salva por si só.
+- Formato avatar-native-8 acrescenta operações de colagem que referenciam
+  recortes PNG RGBA sem perdas, incorporados em hexadecimal uma vez por
+  imagem compartilhada. Leitura dos formatos 1–8, sem alterar os
+  resultados de operações antigas. Sem colagens, mantém-se a versão
+  mínima compatível usada pelas operações existentes.
+- Limites: 4.194.304 pixels por recorte (16 MiB RGBA), 64 MiB de recortes
+  distintos por camada e 128 MiB de recortes decodificados por projeto;
+  os 32 MiB do arquivo de projeto continuam valendo. Projetos com muita
+  pintura copiada podem atingir esse limite ao salvar. As estatísticas
+  de memória da pintura incluem os recortes do histórico (estimativa
+  conservadora quando há compartilhamento entre camadas).
+- Testes com referência por pixel para morfologia circular em máscaras
+  aleatórias, transparência, recorte, composição protegida, undo/redo,
+  cópia independente da origem, transferência entre canais/peças,
+  PNG em memória e reabertura v8 incluindo rejeição de referência inválida.
+
 ## Próximas migrações
 
-1. Refinamento da seleção (expansão, contração e suavização), copiar e
-   colar pintura entre canais e peças, sem modificar os PNGs originais.
+1. Feather de seleção (máscaras com cobertura parcial), seleção por alfa
+   da pintura e recorte/eliminação de regiões selecionadas.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -829,4 +869,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 20 passou no CI; a etapa 21 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 21 passou no CI; a etapa 22 requer nova compilação e validação visual.

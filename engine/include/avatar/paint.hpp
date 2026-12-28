@@ -118,6 +118,8 @@ enum class SelectionMode { Replace, Add, Subtract, Intersect };
 SelectionPtr rectangleSelection(int width,int height,Rect area);
 SelectionPtr combineSelection(SelectionPtr current,SelectionPtr incoming,SelectionMode mode);
 SelectionPtr invertSelection(const SelectionMask& mask);
+enum class SelectionRefinement { Grow, Shrink, Smooth };
+SelectionPtr refineSelection(const SelectionMask& mask,SelectionRefinement operation,int radius);
 SelectionPtr polygonSelection(int width,int height,std::span<const Point> polygon);
 Rect selectionBounds(const SelectionMask& mask)noexcept;
 enum class TransformSampling { Nearest, Bilinear };
@@ -129,7 +131,13 @@ enum class TransformHandle { TopLeft, TopRight, BottomRight, BottomLeft, Rotate 
 SelectionTransform dragTransformHandle(const SelectionMask& mask,SelectionTransform initial,TransformHandle handle,Point start,Point current);
 SelectionPtr transformedSelection(const SelectionMask& mask,SelectionTransform transform);
 std::vector<Point> transformOutline(const SelectionMask& mask,SelectionTransform transform);
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; };
+// An immutable crop of channel paint, not a copy of the original clothing artwork.
+inline constexpr std::size_t maxPatchPixels=4*1024*1024,maxLayerPatchBytes=64*1024*1024,maxProjectPatchBytes=128*1024*1024;
+struct RasterPatch {
+    std::shared_ptr<const Image> image;
+    int x{},y{};
+};
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -214,6 +222,9 @@ public:
     bool undo();
     bool redo();
     bool transformSelection(SelectionPtr selection,SelectionTransform transform);
+    std::optional<RasterPatch> copySelection(SelectionPtr selection={})const;
+    bool pastePatch(RasterPatch patch);
+    std::size_t rasterPatchBytes()const noexcept;
     // Synchronous, temporary raster substitution. The render callback must be read-only;
     // committed history and pixels are restored even if rendering throws.
     Image previewTransform(SelectionPtr selection,SelectionTransform transform,const std::function<Image()>& render);
@@ -244,6 +255,7 @@ private:
     void include(const Brush& brush,Point point);
     void include(const Stroke& stroke);
     void checkSelectionBudget(const SelectionPtr& selection)const;
+    void checkPatchBudget(const std::optional<RasterPatch>& patch)const;
     void changed() noexcept;
     friend class Piece;
     detail::TiledRaster raster_;

@@ -1,4 +1,5 @@
 #include "avatar/editor.hpp"
+#include "avatar/png.hpp"
 #include "visual_math.hpp"
 
 #include <algorithm>
@@ -140,8 +141,9 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
         std::filesystem::rename(temp,path);
     }catch(...){std::error_code ec;std::filesystem::remove(temp,ec);throw;}
 }
-std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0){
+std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int patchId=0){
     const auto& b=stroke.brush;
+    if(stroke.patch)return "patch,"+value(patchId)+","+value(stroke.patch->x)+","+value(stroke.patch->y);
     if(stroke.transform){
         const auto& t=*stroke.transform;
         auto result="transform,"+value(selectionId)+","+value(t.dx)+","+value(t.dy)+","+value(t.angle)+","+value(t.scaleX)+","+value(t.scaleY);
@@ -161,7 +163,13 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0){
     for(auto p:stroke.points)s+=";"+value(p.x)+","+value(p.y)+","+value(p.pressure);
     return s;
 }
-Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr){
+Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr,const std::map<int,std::shared_ptr<const Image>>* patches=nullptr){
+    if(s.starts_with("patch,")){
+        if(legacy||version<8||!patches)throw std::runtime_error("unexpected raster patch");
+        auto h=split(s,',');if(h.size()!=4)throw std::runtime_error("invalid raster patch header");
+        int id=number<int>(h[1]);if(id<=0||!patches->contains(id))throw std::runtime_error("missing raster patch");
+        Stroke result;result.patch=RasterPatch{patches->at(id),number<int>(h[2]),number<int>(h[3])};return result;
+    }
     if(s.starts_with("transform,")){
         if(legacy||version<6||!selections)throw std::runtime_error("unexpected transform operation");
         auto h=split(s,',');if(h.size()!=7&&!(version>=7&&h.size()==8))throw std::runtime_error("invalid transform header");
@@ -358,6 +366,22 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
         embeddedBytes+=encoded.size();r["selection."+std::to_string(id)]=std::move(encoded);
         selectionIds.emplace(selection.get(),id);return id;
     };
+    std::map<const Image*,int> patchIds;
+    std::size_t patchMemory=0;
+    auto patchId=[&](const std::optional<RasterPatch>& patch){
+        if(!patch)return 0;
+        const auto* image=patch->image.get();
+        if(auto found=patchIds.find(image);found!=patchIds.end())return found->second;
+        const auto bytes=image->pixels().size()*sizeof(Pixel);
+        if(bytes>maxProjectPatchBytes-patchMemory)throw std::runtime_error("embedded raster patch memory limit");
+        auto png=encodePng(*image);
+        if(png.size()*2>maxProject-embeddedBytes)throw std::runtime_error("embedded raster patches exceed project size limit");
+        int id=static_cast<int>(patchIds.size()+1);
+        patchMemory+=bytes;embeddedBytes+=png.size()*2;
+        r["patchImage."+std::to_string(id)]=value(image->width())+","+value(image->height())+","+
+            encode({reinterpret_cast<const char*>(png.data()),png.size()});
+        patchIds.emplace(image,id);return id;
+    };
     for(const auto& [key,loaded]:loaded_){
         if(!loaded.edited)continue;
         auto p=piecePrefix(key.mode,key.category,key.filename);
@@ -369,11 +393,12 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                if(stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear)r["format"]="avatar-native-7";
+                if(stroke.patch)r["format"]="avatar-native-8";
+                else if(stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear&&r["format"]<"avatar-native-7")r["format"]="avatar-native-7";
                 else if(stroke.transform&&r["format"]<"avatar-native-6")r["format"]="avatar-native-6";
                 else if(stroke.selection&&r["format"]<"avatar-native-5")r["format"]="avatar-native-5";
                 else if(!stroke.fill.empty()&&r["format"]<"avatar-native-4")r["format"]="avatar-native-4";
-                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image),selectionId(stroke.selection));
+                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image),selectionId(stroke.selection),patchId(stroke.patch));
             }
         }
     }
@@ -388,8 +413,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7")){
-        const int version=*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8")){
+        const int version=*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -438,6 +463,26 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             auto selection=std::make_shared<SelectionMask>(size_,size_,std::move(runs));
             if(!selections.emplace(id,std::move(selection)).second)throw std::runtime_error("duplicate selection ID");
         }
+        std::map<int,std::shared_ptr<const Image>> patches;
+        std::size_t patchMemory=0;
+        for(const auto& [key,v]:r){
+            if(!key.starts_with("patchImage."))continue;
+            if(version<8)throw std::runtime_error("unexpected raster patch in old format");
+            int id=number<int>(std::string_view(key).substr(11));
+            auto fields=split(v,',');
+            if(id<=0||fields.size()!=3)throw std::runtime_error("invalid raster patch record");
+            int w=number<int>(fields[0]),h=number<int>(fields[1]);
+            if(w<1||h<1||w>8192||h>8192||static_cast<std::size_t>(w)*h>maxPatchPixels)
+                throw std::runtime_error("invalid raster patch dimensions");
+            auto pixels=static_cast<std::size_t>(w)*h,bytes=pixels*sizeof(Pixel);
+            if(bytes>maxProjectPatchBytes-patchMemory)throw std::runtime_error("embedded raster patch memory limit");
+            auto raw=decode(fields[2]);
+            auto image=decodePng({reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},8192,pixels);
+            if(image.width()!=w||image.height()!=h)throw std::runtime_error("embedded raster patch dimensions mismatch");
+            if(!patches.emplace(id,std::make_shared<const Image>(std::move(image))).second)
+                throw std::runtime_error("duplicate raster patch ID");
+            patchMemory+=bytes;
+        }
         // Parse piece records, then replay in numeric order rather than lexical order.
         struct LayerRecords{std::string header;std::map<int,std::string> strokes;};
         struct PieceRecords{Mode mode;Category cat;int ordinal;Finish finish;bool hasFinish{false};
@@ -475,7 +520,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
                 int expected=1;
-                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images,&selections));}
+                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images,&selections,&patches));}
             }
         }
     }else{

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <string_view>
+#include <random>
 
 namespace avatar {
 enum class Mode { Portrait, WholeBody };
@@ -91,6 +92,11 @@ MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal
 Image irisPreview(Pixel base,int style,float pupil=.48f,float shine=.85f,int size=128);
 void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings);
 
+struct ProjectLoadReport {
+    bool legacy{false};
+    std::vector<std::string> warnings;
+};
+struct PaletteDraw {std::string theme;int skinGroup{};};
 class CharacterEngine {
 public:
     explicit CharacterEngine(const std::filesystem::path& projectRoot,int canvasSize=2000);
@@ -113,6 +119,11 @@ public:
     Piece& edit(Category category);
     Image render();
     void exportPng(const std::filesystem::path& destination);
+    void seedRandom(std::uint32_t seed);
+    PaletteDraw randomize();
+    std::string randomColors();
+    void saveProject(const std::filesystem::path& destination) const;
+    ProjectLoadReport loadProject(const std::filesystem::path& source);
 private:
     struct Key {
         Mode mode;
@@ -121,6 +132,7 @@ private:
         bool operator<(const Key& other) const;
     };
     struct Loaded { Piece piece; bool edited{false}; };
+    std::filesystem::path projectRoot_;
     Catalog catalog_;
     int size_;
     Mode mode_{Mode::Portrait};
@@ -129,6 +141,10 @@ private:
     std::map<Key,Finish> finishes_;
     CharacterState& current();
     Loaded& load(Category category);
+    Loaded& load(Mode mode,Category category,int ordinal);
+    struct ShuffleBag {std::vector<int> remaining;int last{-1},theme{-1};};
+    std::array<ShuffleBag,2> bags_;
+    std::mt19937 rng_{std::random_device{}()};
     void prune();
 };
 }

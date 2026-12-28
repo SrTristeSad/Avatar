@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 3, 0.3.0)
+# Avatar Studio Native — núcleo C++ (etapa 4, 0.4.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -184,19 +184,82 @@ como referência. A geração de sardas usa uma semente determinística C++;
 a distribuição exata difere do gerador aleatório LÖVE. As camadas novas de
 pintura são compostas após os acabamentos automáticos, preservando sua edição.
 
+## Sorteio, pincel incremental e projetos (etapa 4)
+
+As 18 cores de pele, as seis faixas balanceadas e as 16 paletas coordenadas de
+skin_palette.lua/outfit_palette.lua são utilizadas pelo código C++.
+randomize() sorteia peças e cores, conserva as exclusões mútuas e retorna o
+nome da família de cor e a faixa de pele (1–6). Cada faixa ocorre uma vez
+por ciclo, sem repetição na fronteira de ciclos, independentemente por
+catálogo. randomColors() sorteia somente cores coordenadas, sem mudar pele,
+peças, fundo ou efeitos. seedRandom() permite testes reproduzíveis.
+O gerador aleatório C++ produz outra sequência que o LÖVE.
+
+A API de pintura agora permite prévia contínua de um traço: beginStroke,
+appendPoint, endStroke e cancelStroke. Cada traço confirmado é uma unidade
+de desfazer/refazer. O parâmetro blur fornece uma dissolução de bordas
+não destrutiva em nove amostras, inspirado no filtro existente do Lua.
+O pincel continua sendo o rasterizador próprio; o brush engine completo
+do Krita ainda não foi integrado.
+
+```cpp
+avatar::CharacterEngine engine("C:/Avatar");
+engine.seedRandom(42);
+auto result = engine.randomize();
+// Requer uma roupa selecionada:
+auto& layer = engine.edit(avatar::Category::Outfit).layer(avatar::Channel::Drawing);
+avatar::Brush brush;
+brush.color = {180,40,80,255};
+layer.beginStroke(brush, {500,600,.5f});
+layer.appendPoint({550,650,1.f});
+layer.endStroke();
+engine.saveProject("C:/Avatar/personagem.avatar");
+auto report = engine.loadProject("C:/Avatar/personagem.avatar");
+```
+
+### Formato nativo e migração
+
+O formato textual .avatar (avatar-native-1) guarda ambos os catálogos,
+peças selecionadas pelo nome estável do arquivo, paletas, olhos, efeitos,
+ajustes de acabamento, texturas procedurais e camadas/traços editáveis,
+inclusive de peças não selecionadas. Não inclui imagens privadas. O arquivo
+referencia o catálogo instalado. Não guarda o histórico de redo nem o
+estado do gerador de sorteio. É necessário confirmar/cancelar um traço ativo
+antes de salvar. O arquivo só é substituído após gravar o temporário.
+
+loadProject também aceita o TXT da versão Lua 1.6 (format=15) e os IDs
+antigos de íris. Converte seleção por ordinal do catálogo existente,
+cores, efeitos, configurações por peça e traços de sombra/luz, incluindo
+cor, opacidade, modo de mesclagem, dissolução e borracha. O TXT contém apenas
+um catálogo; o outro começa em padrão. Referências antigas ausentes
+produzem avisos. O arquivo nativo rejeita referências ausentes em vez de
+substituir silenciosamente a peça. A restauração é transacional e invalida
+referências a camadas anteriormente obtidas pela API. O formato nativo não
+é lido pelo aplicativo Lua.
+
+É possível testar a importação sem GUI via CLI:
+
+```powershell
+.\build\Release\avatar_render.exe . Retrato resultado.png --project personagem.avatar
+.\build\Release\avatar_render.exe . corpo_inteiro resultado.png --project ultimo.txt
+```
+
+O modo informado ao CLI escolhe qual catálogo exportar após restaurar o
+projeto. O TXT legado guarda um ordinal, não a identidade original do arquivo;
+o catálogo deve manter a mesma ordem para equivalência. O pincel e a máscara
+antiga de 1024 px são reprocessados pelo rasterizador C++ em resolução nativa:
+o resultado é editável, mas não necessariamente idêntico pixel a pixel.
+
 ## Próximas migrações
 
-1. Portar as paletas de sorteio de pele e roupa e ajustes de seleção,
-   e aprimorar pintura interativa incremental com pincéis adicionais.
-2. Persistência, importação TXT 1.6, incluindo os traços antigos, e
-   salvamento de todos os ajustes novos.
-3. Interface C++ e validação do fluxo com o acervo real no Windows.
+1. Melhorar desempenho do renderer com cache e pincéis adicionais,
+   e avaliar a integração seletiva de componentes do Krita.
+2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
+   incluindo integração do driver de caneta.
+3. Validar e compilar no Windows com o acervo real.
 
 Limitações: renderização CPU ainda sem cache de efeitos por quadro, raster
-integral por camada usada e replay integral no undo. Sem interface, driver
-de caneta, persistência ou importação TXT nesta etapa. Os testes de efeitos
-usam pixels sintéticos e verificam 39 IDs de íris distintos, transparência,
-proteção de material, recorte de sombra e luz, heterocromia e desativação.
-A equivalência de cor/forma com o shader GPU nas artes originais e o
-desempenho no Windows precisam de validação visual e medições; não se presume
-equivalência pixel a pixel. O CMake/MSVC ainda não foi executado neste ambiente.
+integral por camada usada e replay integral no undo. O projeto usa testes
+sintéticos; a equivalência visual dos shaders e traços com as artes privadas
+e o desempenho no Windows precisam de validação. O build CMake/MSVC ainda
+não foi executado neste ambiente.

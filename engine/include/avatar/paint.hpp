@@ -57,6 +57,8 @@ class Layer {
 public:
     Layer(int width, int height, Blend blend);
     void setOpacity(float value);
+    void setBlur(float value);
+    float blur() const noexcept {return blur_;}
     float opacity() const noexcept { return opacity_; }
     void setBlend(Blend value) noexcept { blend_ = value; }
     Blend blend() const noexcept { return blend_; }
@@ -65,6 +67,11 @@ public:
 
     // Each call is one undoable stroke. Source pixels stay untouched.
     void paint(Stroke stroke);
+    void beginStroke(Brush brush,Point point);
+    void appendPoint(Point point);
+    void endStroke();
+    void cancelStroke();
+    bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
     const Image& raster() const noexcept { return raster_; }
@@ -74,9 +81,10 @@ private:
     void rebuild();
     Image raster_;
     Blend blend_;
-    float opacity_{1};
+    float opacity_{1},blur_{0};
     bool visible_{true};
     std::vector<Stroke> history_, redo_;
+    std::optional<Stroke> active_;
 };
 
 struct Weave {
@@ -91,6 +99,7 @@ public:
     const Image& source() const noexcept { return source_; }
     Layer& layer(Channel channel);
     const Layer& layer(Channel channel) const;
+    const std::map<Channel,Layer>& layers() const noexcept {return layers_;}
     void setWeave(Weave settings);
     void clearWeave() noexcept { weave_.reset(); }
     const std::optional<Weave>& weave() const noexcept { return weave_; }

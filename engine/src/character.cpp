@@ -52,7 +52,7 @@ const Asset& Catalog::at(Mode m,Category c,int ordinal)const{
 bool CharacterEngine::Key::operator<(const Key& o)const{
     return std::tie(mode,category,filename)<std::tie(o.mode,o.category,o.filename);
 }
-CharacterEngine::CharacterEngine(const std::filesystem::path& root,int size):catalog_(root),size_(size){
+CharacterEngine::CharacterEngine(const std::filesystem::path& root,int size):projectRoot_(std::filesystem::absolute(root)),catalog_(projectRoot_),size_(size){
     if(size<=0||size>8192)throw std::invalid_argument("invalid canvas size");
     for(auto mode:{Mode::Portrait,Mode::WholeBody}){
         auto& s=states_[index(mode)];
@@ -109,15 +109,17 @@ void CharacterEngine::prune(){
     }
 }
 CharacterEngine::Loaded& CharacterEngine::load(Category category){
-    const int n=selected(category);
-    const auto& asset=catalog_.at(mode_,category,n);
-    Key key{mode_,category,asset.filename};
+    return load(mode_,category,selected(category));
+}
+CharacterEngine::Loaded& CharacterEngine::load(Mode mode,Category category,int n){
+    const auto& asset=catalog_.at(mode,category,n);
+    Key key{mode,category,asset.filename};
     auto it=loaded_.find(key);
     if(it!=loaded_.end())return it->second;
     auto original=loadPng(asset.path);
     if(original.width()!=size_||original.height()!=size_)
         throw std::runtime_error("asset must match the avatar canvas dimensions");
-    auto material=recolor(original,mode_,category,n,state().palette);
+    auto material=recolor(original,mode,category,n,states_[index(mode)].palette);
     return loaded_.emplace(std::move(key),Loaded{Piece(std::move(original),std::move(material.editableMask)),false}).first->second;
 }
 Piece& CharacterEngine::edit(Category category){

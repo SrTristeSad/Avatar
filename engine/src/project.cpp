@@ -1,0 +1,322 @@
+#include "avatar/character.hpp"
+#include "visual_math.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+
+namespace avatar {
+namespace {
+using Records=std::map<std::string,std::string>;
+constexpr std::size_t maxProject=32*1024*1024;
+constexpr std::size_t maxRecords=200000;
+constexpr std::size_t maxPoints=12000;
+constexpr std::size_t maxStrokes=600;
+std::size_t mi(Mode m){return m==Mode::Portrait?0:1;}
+Mode modeFrom(int i){if(i==0)return Mode::Portrait;if(i==1)return Mode::WholeBody;throw std::runtime_error("invalid mode");}
+Category categoryFrom(int i){if(i<1||i>14)throw std::runtime_error("invalid category");return static_cast<Category>(i);}
+Channel channelFrom(int i){if(i<0||i>3)throw std::runtime_error("invalid channel");return static_cast<Channel>(i);}
+Blend blendFrom(int i){if(i<1||i>6)throw std::runtime_error("invalid blend");return static_cast<Blend>(i);}
+template<class T> T number(std::string_view s){
+    T v{};auto r=std::from_chars(s.data(),s.data()+s.size(),v);
+    if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw std::runtime_error("invalid project number");
+    if constexpr(std::is_floating_point_v<T>)if(!std::isfinite(v))throw std::runtime_error("non-finite project value");
+    return v;
+}
+bool boolean(std::string_view s){int v=number<int>(s);if(v<0||v>1)throw std::runtime_error("invalid flag");return v!=0;}
+std::vector<std::string_view> split(std::string_view s,char delimiter){
+    std::vector<std::string_view> out;
+    while(true){auto p=s.find(delimiter);out.push_back(s.substr(0,p));if(p==s.npos)break;s.remove_prefix(p+1);}
+    return out;
+}
+constexpr char hex[]="0123456789ABCDEF";
+std::string encode(std::string_view s){
+    std::string out;out.reserve(s.size()*2);
+    for(unsigned char c:s){out+=hex[c>>4];out+=hex[c&15];}return out;
+}
+unsigned digit(char c){
+    if(c>='0'&&c<='9')return c-'0';
+    if(c>='A'&&c<='F')return c-'A'+10;
+    if(c>='a'&&c<='f')return c-'a'+10;
+    throw std::runtime_error("invalid hexadecimal project field");
+}
+std::string decode(std::string_view s){
+    if(s.size()%2)throw std::runtime_error("invalid hexadecimal field length");
+    std::string result;result.reserve(s.size()/2);
+    for(std::size_t i=0;i<s.size();i+=2)result+=static_cast<char>(digit(s[i])*16+digit(s[i+1]));
+    return result;
+}
+std::string fileToken(const std::filesystem::path& p){
+    auto s=p.u8string();return encode({reinterpret_cast<const char*>(s.data()),s.size()});
+}
+Pixel pixel(std::string_view s){
+    if(s.size()!=6&&s.size()!=8)throw std::runtime_error("invalid color");
+    auto b=decode(s);
+    return {static_cast<std::uint8_t>(b[0]),static_cast<std::uint8_t>(b[1]),static_cast<std::uint8_t>(b[2]),
+            s.size()==8?static_cast<std::uint8_t>(b[3]):static_cast<std::uint8_t>(255)};
+}
+std::string color(Pixel p){char c[]={static_cast<char>(p.r),static_cast<char>(p.g),static_cast<char>(p.b),static_cast<char>(p.a)};return encode({c,4});}
+template<class T> std::string value(T v){
+    if constexpr(std::is_same_v<T,Pixel>)return color(v);
+    else if constexpr(std::is_same_v<T,bool>)return v?"1":"0";
+    else {std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(std::numeric_limits<float>::max_digits10)<<v;return out.str();}
+}
+template<class T> void readValue(T& v,std::string_view s){
+    if constexpr(std::is_same_v<T,Pixel>)v=pixel(s);
+    else if constexpr(std::is_same_v<T,bool>)v=boolean(s);
+    else v=number<T>(s);
+}
+template<class State,class F> void fields(State& s,F f){
+    auto& p=s.palette;auto& e=s.effects;auto& eye=s.eyes;
+    f("skin",p.skin);f("hair",p.hair);f("iris",p.iris);f("brow",p.brow);
+    f("primary",p.outfit.primary);f("secondary",p.outfit.secondary);f("third",p.outfit.third);
+    f("accessory",p.accessory);f("blushColor",p.blushColor);f("irisRight",p.irisRight);
+    f("lineColor",p.lineColor);f("background",p.background);f("hairExtra",p.hairExtra);f("hairExtra2",p.hairExtra2);
+    f("clothWhite",p.clothWhite);f("shoePrimary",p.shoe.primary);f("shoeSecondary",p.shoe.secondary);
+    f("shoeThird",p.shoe.third);f("shoeDetail",p.shoeDetail);f("upperPrimary",p.upper.primary);
+    f("upperSecondary",p.upper.secondary);f("upperThird",p.upper.third);f("lowerPrimary",p.lower.primary);
+    f("lowerSecondary",p.lower.secondary);f("lowerThird",p.lower.third);f("shadowColor",p.shadowColor);
+    f("link",p.linkBrows);f("backgroundOn",s.backgroundOn);f("browFront",s.browsInFront);
+    f("rawPreview",s.rawPreview);f("effectsEnabled",s.effectsEnabled);
+    f("eyeStyle",eye.style);f("eyeStyleRight",eye.rightStyle);f("eyePupil",eye.pupil);
+    f("eyeShine",eye.shine);f("hetero",eye.heterochromia);
+    f("power",e.strength);f("cel",e.cel);f("gloss",e.gloss);f("warmth",e.warmth);
+    f("cast",e.castStrength);f("volume",e.volume);f("angle",e.angle);f("elevation",e.elevation);
+    f("blush",e.blush);f("spread",e.spread);f("lineMode",e.lineMode);f("lineTolerance",e.lineTolerance);
+    f("lineEyes",e.lineEyes);f("lineMouth",e.lineMouth);f("freckles",e.freckles);f("seed",e.seed);
+    f("freckleOpacity",e.freckleOpacity);f("freckleSize",e.freckleSize);
+}
+template<class T,class F> void finishFields(T& s,F f){
+    f("Texture",s.textureStyle);f("Amount",s.textureAmount);f("Scale",s.textureScale);
+    f("Shadow",s.shadow);f("Rim",s.rim);f("Line",s.line);
+}
+Finish defaultFinish(Category c){Finish f;if(c==Category::Body)f.textureAmount=.35f;return f;}
+int ordinal(const Catalog& catalog,Mode m,Category c,std::string_view token){
+    const auto& list=catalog.list(m,c);
+    for(std::size_t i=0;i<list.size();++i)if(fileToken(list[i].filename)==token)return static_cast<int>(i+1);
+    throw std::runtime_error("project references a missing asset: "+std::string(categoryDirectory(c)));
+}
+std::string prefix(Mode mode){return "mode."+std::to_string(mi(mode))+".";}
+std::string piecePrefix(Mode mode,Category c,const std::filesystem::path& file){
+    return "piece."+std::to_string(mi(mode))+"."+std::to_string(static_cast<int>(c))+"."+fileToken(file)+".";
+}
+void normalize(CharacterState& s){VisualContext v;v.eyes=s.eyes;v.effects=s.effects;auto n=visual::normalized(v);s.eyes=n.eyes;s.effects=n.effects;}
+Finish normalize(Finish f){VisualContext v;v.finish=f;return visual::normalized(v).finish;}
+Records readRecords(const std::filesystem::path& path){
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    if(!in)throw std::runtime_error("cannot open project");
+    auto size=in.tellg();if(size<=0||size>static_cast<std::streamoff>(maxProject))throw std::runtime_error("invalid project size");
+    in.seekg(0);Records r;std::string line;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        if(r.empty()&&line.starts_with("\xEF\xBB\xBF"))line.erase(0,3);
+        if(line.empty())continue;
+        auto at=line.find('=');if(at==line.npos||at==0)throw std::runtime_error("invalid project record");
+        if(r.size()>=maxRecords)throw std::runtime_error("too many project records");
+        if(!r.emplace(line.substr(0,at),line.substr(at+1)).second)throw std::runtime_error("duplicate project key");
+    }
+    if(!in.eof())throw std::runtime_error("cannot read project");
+    return r;
+}
+void saveRecords(const std::filesystem::path& path,const Records& records){
+    if(records.size()>maxRecords)throw std::runtime_error("too many project records");
+    std::ostringstream out;for(const auto& [key,v]:records)out<<key<<'='<<v<<'\n';
+    auto data=out.str();if(data.size()>maxProject)throw std::runtime_error("project size limit exceeded");
+    auto temp=path;temp+=".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(std::random_device{}());
+    try{
+        std::ofstream file(temp,std::ios::binary|std::ios::trunc);
+        if(!file||!file.write(data.data(),static_cast<std::streamsize>(data.size())))throw std::runtime_error("cannot write project");
+        file.close();if(!file)throw std::runtime_error("cannot close project");
+        std::filesystem::rename(temp,path);
+    }catch(...){std::error_code ec;std::filesystem::remove(temp,ec);throw;}
+}
+std::string strokeText(const Stroke& stroke){
+    const auto& b=stroke.brush;
+    std::string s=color(b.color)+","+value(b.size)+","+value(b.softness)+","+value(b.flow)+","+value(b.erase)+","+value(b.usePressure);
+    for(auto p:stroke.points)s+=";"+value(p.x)+","+value(p.y)+","+value(p.pressure);
+    return s;
+}
+Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale){
+    auto parts=split(s,';');if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
+    auto head=split(parts[0],',');Stroke stroke;auto& b=stroke.brush;
+    if(legacy){
+        if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
+        b={legacyColor,number<float>(head[0])*scale,number<float>(head[1]),number<float>(head[2]),boolean(head[3]),false};
+    }else{
+        if(head.size()!=6)throw std::runtime_error("invalid native stroke");
+        b={pixel(head[0]),number<float>(head[1]),number<float>(head[2]),number<float>(head[3]),boolean(head[4]),boolean(head[5])};
+    }
+    for(std::size_t i=1;i<parts.size();++i){
+        auto p=split(parts[i],',');if(p.size()!=(legacy?2u:3u))throw std::runtime_error("invalid stroke point");
+        stroke.points.push_back({number<float>(p[0])*scale,number<float>(p[1])*scale,legacy?1.f:number<float>(p[2])});
+    }
+    return stroke;
+}
+void checkPainting(Category c){
+    if(c==Category::Eyes||c==Category::Brows||c==Category::Mouth||c==Category::Nose)throw std::runtime_error("invalid painting category");
+}
+void warn(ProjectLoadReport& report,std::string s){if(report.warnings.size()<100)report.warnings.push_back(std::move(s));}
+}
+void CharacterEngine::saveProject(const std::filesystem::path& destination)const{
+    Records r;
+    r["format"]="avatar-native-1";r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
+    for(auto mode:{Mode::Portrait,Mode::WholeBody}){
+        auto s=states_[mi(mode)];normalize(s);auto p=prefix(mode);
+        fields(s,[&](const char* name,const auto& v){r[p+name]=value(v);});
+        for(int i=1;i<=14;++i){
+            int n=s.selected[i-1];
+            r[p+"part"+std::to_string(i)]=n?fileToken(catalog_.at(mode,categoryFrom(i),n).filename):"-";
+        }
+    }
+    for(const auto& [key,f]:finishes_){
+        auto p=piecePrefix(key.mode,key.category,key.filename)+"finish.";
+        auto valid=normalize(f);
+        finishFields(valid,[&](const char* name,auto v){r[p+name]=value(v);});
+    }
+    for(const auto& [key,loaded]:loaded_){
+        if(!loaded.edited)continue;
+        auto p=piecePrefix(key.mode,key.category,key.filename);
+        if(auto& weave=loaded.piece.weave();weave){
+            auto w=*weave;r[p+"weave"]=color(w.color)+","+value(w.spacing)+","+value(w.intensity)+","+value(w.opacity)+","+value(static_cast<int>(w.blend));
+        }
+        for(const auto& [ch,layer]:loaded.piece.layers()){
+            if(layer.strokeActive())throw std::logic_error("finish active stroke before saving");
+            auto l=p+"layer."+std::to_string(static_cast<int>(ch));
+            r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
+            int s=0;for(const auto& stroke:layer.strokes())r[l+".stroke."+std::to_string(++s)]=strokeText(stroke);
+        }
+    }
+    saveRecords(destination,r);
+}
+ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& source){
+    const auto r=readRecords(source);
+    ProjectLoadReport report;
+    CharacterEngine next(projectRoot_,size_);
+    auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
+    auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
+    if(auto format=find("format");format&&*format=="avatar-native-1"){
+        if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
+        next.mode_=modeFrom(number<int>(required("activeMode")));
+        for(auto mode:{Mode::Portrait,Mode::WholeBody}){
+            auto p=prefix(mode);auto& s=next.states_[mi(mode)];
+            fields(s,[&](const char* name,auto& v){readValue(v,required(p+name));});normalize(s);
+            for(int i=1;i<=14;++i){auto& token=required(p+"part"+std::to_string(i));s.selected[i-1]=token=="-"?0:ordinal(next.catalog_,mode,categoryFrom(i),token);}
+            if(!s.selected[0]&&!next.catalog_.list(mode,Category::Body).empty())throw std::runtime_error("body missing from project selection");
+        }
+        // Parse piece records, then replay in numeric order rather than lexical order.
+        struct LayerRecords{std::string header;std::map<int,std::string> strokes;};
+        struct PieceRecords{Mode mode;Category cat;int ordinal;Finish finish;bool hasFinish{false};
+            std::optional<Weave> weave;std::map<Channel,LayerRecords> layers;};
+        std::map<Key,PieceRecords> pieces;
+        for(const auto& [key,v]:r){
+            if(!key.starts_with("piece."))continue;
+            auto tokens=split(key,'.');if(tokens.size()<5)throw std::runtime_error("malformed piece key");
+            auto m=modeFrom(number<int>(tokens[1]));auto c=categoryFrom(number<int>(tokens[2]));
+            int id=ordinal(next.catalog_,m,c,tokens[3]);Key k{m,c,next.catalog_.at(m,c,id).filename};
+            PieceRecords initial{m,c,id,defaultFinish(c),false,std::nullopt,{}};
+            auto& rec=pieces.try_emplace(k,std::move(initial)).first->second;
+            if(tokens[4]=="finish"&&tokens.size()==6){
+                bool matched=false;finishFields(rec.finish,[&](const char* name,auto& f){if(tokens[5]==name){readValue(f,v);matched=true;}});
+                if(!matched)throw std::runtime_error("unknown finish field");
+                rec.hasFinish=true;
+            }else if(tokens[4]=="weave"&&tokens.size()==5){
+                auto t=split(v,',');if(t.size()!=5)throw std::runtime_error("invalid weave");
+                rec.weave=Weave{pixel(t[0]),number<float>(t[1]),number<float>(t[2]),number<float>(t[3]),blendFrom(number<int>(t[4]))};
+            }else if(tokens[4]=="layer"&&(tokens.size()==6||tokens.size()==8)){
+                auto& layer=rec.layers[channelFrom(number<int>(tokens[5]))];
+                if(tokens.size()==6)layer.header=v;
+                else{int n=number<int>(tokens[7]);if(tokens[6]!="stroke"||n<1||n>static_cast<int>(maxStrokes))throw std::runtime_error("invalid stroke index");layer.strokes.emplace(n,v);}
+            }else throw std::runtime_error("unknown piece record");
+        }
+        for(auto& [key,rec]:pieces){
+            if(rec.hasFinish)next.finishes_[key]=normalize(rec.finish);
+            if(!rec.weave&&rec.layers.empty())continue;
+            checkPainting(rec.cat);
+            auto& l=next.load(rec.mode,rec.cat,rec.ordinal);l.edited=true;
+            if(rec.weave)l.piece.setWeave(*rec.weave);
+            for(auto& [ch,records]:rec.layers){
+                auto h=split(records.header,',');if(h.size()!=4)throw std::runtime_error("missing layer header");
+                auto& layer=l.piece.layer(ch);
+                layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
+                layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
+                int expected=1;
+                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1));}
+            }
+        }
+    }else{
+        if(auto f=find("format");f&&f->starts_with("avatar-native"))throw std::runtime_error("unsupported native project version");
+        report.legacy=true;
+        auto m=find("mode");
+        if(m&&*m!="Retrato"&&*m!="corpo_inteiro")throw std::runtime_error("unknown legacy mode");
+        next.mode_=m&&*m=="corpo_inteiro"?Mode::WholeBody:Mode::Portrait;
+        auto mode=next.mode_;auto& s=next.current();
+        bool recognized=false;
+        fields(s,[&](const char* name,auto& v){if(auto text=find(name)){readValue(v,*text);recognized=true;}});
+        if(!find("eyeStyleRight"))s.eyes.rightStyle=s.eyes.style;
+        if(!m){if(s.eyes.style>=14)s.eyes.style+=8;if(s.eyes.rightStyle>=14)s.eyes.rightStyle+=8;}
+        s.rawPreview=false;normalize(s);
+        for(int i=1;i<=14;++i)if(auto text=find("part"+std::to_string(i))){
+            recognized=true;int n=number<int>(*text);auto count=static_cast<int>(next.catalog_.list(mode,categoryFrom(i)).size());
+            if(n<0||n>count)warn(report,"Legacy selection adjusted: part"+std::to_string(i));
+            s.selected[i-1]=std::clamp(n,0,count);
+        }
+        if(!recognized)throw std::runtime_error("file is not a recognized Avatar project");
+        if(!find("part3")&&s.selected[1]>0)s.selected[2]=std::min(s.selected[1],static_cast<int>(next.catalog_.list(mode,Category::FrontHair).size()));
+        if(!s.selected[0]&&!next.catalog_.list(mode,Category::Body).empty())s.selected[0]=1;
+        constexpr const char* groups[]={"skin","hair","hair","hair","eyes","brows","mouth","nose","cloth","upper","lower","accessory","socks","shoe"};
+        for(int i=1;i<=14;++i){
+            auto c=categoryFrom(i);const auto& assets=next.catalog_.list(mode,c);
+            for(std::size_t j=0;j<assets.size();++j){
+                auto f=defaultFinish(c);bool found=false;
+                finishFields(f,[&](const char* suffix,auto& value){
+                    if(auto t=find("tex"+std::to_string(i)+"p"+std::to_string(j+1)+suffix)){readValue(value,*t);found=true;}
+                    else if(auto t=find(std::string(groups[i-1])+suffix)){readValue(value,*t);found=true;}
+                    else if(std::string_view(suffix)=="Scale")if(auto t=find("textureScale")){readValue(value,*t);found=true;}
+                });
+                if(found)next.finishes_[Key{mode,c,assets[j].filename}]=normalize(f);
+            }
+        }
+        struct OldLayer{std::optional<std::string> header;std::map<int,std::string> strokes;};
+        std::map<std::tuple<int,int,int>,OldLayer> old;
+        for(const auto& [key,text]:r){
+            if(!key.starts_with("paint"))continue;
+            auto p=key.find('p',5),c=key.find('c',p==key.npos?5:p+1),st=key.find('s',c==key.npos?5:c+1);
+            if(p==key.npos||c==key.npos)continue;
+            int cat=number<int>(std::string_view(key).substr(5,p-5)),id=number<int>(std::string_view(key).substr(p+1,c-p-1));
+            int channel=number<int>(std::string_view(key).substr(c+1,st==key.npos?key.npos:st-c-1));
+            if(cat<1||cat>14||id<1||(channel!=1&&channel!=2)||(cat>=5&&cat<=8)){warn(report,"Unsupported legacy paint key: "+key);continue;}
+            auto& l=old[{cat,id,channel}];
+            if(st==key.npos)l.header=text;
+            else{int n=number<int>(std::string_view(key).substr(st+1));if(n<1||n>static_cast<int>(maxStrokes))throw std::runtime_error("invalid legacy stroke index");l.strokes[n]=text;}
+        }
+        std::size_t points=0,strokes=0;
+        for(const auto& [key,rec]:old){
+            auto [cat,id,ch]=key;auto c=categoryFrom(cat);
+            if(static_cast<std::size_t>(id)>next.catalog_.list(mode,c).size()){warn(report,"Legacy painted asset missing: "+std::to_string(cat)+"/"+std::to_string(id));continue;}
+            Pixel col=ch==1?pixel("B997C6"):pixel("FFF1CC");Blend blend=ch==1?Blend::Multiply:Blend::Screen;float opacity=.75f,blur=.15f;
+            if(rec.header){auto h=split(*rec.header,',');if(h.size()!=4)throw std::runtime_error("invalid legacy layer header");col=pixel(h[0]);blend=blendFrom(number<int>(h[1]));opacity=number<float>(h[2]);blur=number<float>(h[3]);}
+            auto& loaded=next.load(mode,c,id);loaded.edited=true;
+            auto& layer=loaded.piece.layer(ch==1?Channel::Shadow:Channel::Light);
+            layer.setBlend(blend);layer.setOpacity(opacity);layer.setBlur(blur);
+            for(const auto& [n,text]:rec.strokes){
+                (void)n;auto stroke=readStroke(text,true,col,size_/2000.f);
+                points+=stroke.points.size();if(++strokes>maxStrokes||points>maxPoints)throw std::runtime_error("legacy painting exceeds limits");
+                layer.paint(std::move(stroke));
+            }
+        }
+        warn(report,"Legacy TXT imported: old mask strokes are replayed at native resolution; appearance may differ slightly.");
+    }
+    next.prune();
+    *this=std::move(next);
+    return report;
+}
+}

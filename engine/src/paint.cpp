@@ -80,20 +80,19 @@ void stamp(Image& target, const Brush& brush, Point p) {
         }
     }
 }
-void rasterize(Image& target, const Stroke& s) {
-    stamp(target,s.brush,s.points.front());
-    for (std::size_t i=1;i<s.points.size();++i) {
-        Point a=s.points[i-1], b=s.points[i];
-        float d=std::hypot(b.x-a.x,b.y-a.y);
-        if (d==0 && a.pressure==b.pressure) continue;
-        // Interpolate pressure as well as position.
-        const float minPressure=s.brush.usePressure ? std::max(0.05f,std::min(a.pressure,b.pressure)):1;
-        int steps=std::max(1,static_cast<int>(std::ceil(d/std::max(0.75f,s.brush.size*minPressure*0.15f))));
-        for(int n=1;n<=steps;++n) {
-            float t=static_cast<float>(n)/steps;
-            stamp(target,s.brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t});
-        }
+void segment(Image& target,const Brush& brush,Point a,Point b) {
+    float d=std::hypot(b.x-a.x,b.y-a.y);
+    if(d==0&&a.pressure==b.pressure)return;
+    const float minPressure=brush.usePressure?std::max(.05f,std::min(a.pressure,b.pressure)):1;
+    int steps=std::max(1,static_cast<int>(std::ceil(d/std::max(.75f,brush.size*minPressure*.15f))));
+    for(int n=1;n<=steps;++n){
+        float t=static_cast<float>(n)/steps;
+        stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t});
     }
+}
+void rasterize(Image& target,const Stroke& s){
+    stamp(target,s.brush,s.points.front());
+    for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i]);
 }
 void validate(Stroke& s, const Image& target) {
     if (s.points.empty() || s.points.size()>maxPoints) throw std::invalid_argument("invalid stroke point count");
@@ -113,14 +112,25 @@ void sameSize(const Image& a,const Image& b) {
 void validateMask(const Image& image,const std::vector<std::uint8_t>& mask) {
     if(!mask.empty()&&mask.size()!=image.pixels().size()) throw std::invalid_argument("mask size mismatch");
 }
-void apply(Image& image,const Image& overlay,Blend mode,float opacity,const std::vector<std::uint8_t>& mask) {
+Pixel blurred(const Image& image,int x,int y,int dx,int dy){
+    float a=0,r=0,g=0,b=0;
+    for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+        auto p=image.at(std::clamp(x+i*dx,0,image.width()-1),std::clamp(y+j*dy,0,image.height()-1));
+        float w=(i==0?2:1)*(j==0?2:1)*f(p.a);
+        a+=w;r+=w*f(p.r);g+=w*f(p.g);b+=w*f(p.b);
+    }
+    return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a/16.f)}:Pixel{};
+}
+void apply(Image& image,const Image& overlay,Blend mode,float opacity,const std::vector<std::uint8_t>& mask,float blur=0) {
     sameSize(image,overlay);
     validateMask(image,mask);
     opacity=unit(opacity);
+    const int dx=static_cast<int>(std::lround(blur*.018f*image.width())),dy=static_cast<int>(std::lround(blur*.018f*image.height()));
     for(int y=0;y<image.height();++y) for(int x=0;x<image.width();++x) {
         auto i=static_cast<std::size_t>(y)*image.width()+x;
         auto& p=image.at(x,y);
-        p=clipped(p,overlay.at(x,y),opacity*(mask.empty()?1.0f:f(mask[i])),mode);
+        if(!p.a||(!mask.empty()&&!mask[i]))continue;
+        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.at(x,y),opacity*(mask.empty()?1.0f:f(mask[i])),mode);
     }
 }
 } // namespace
@@ -137,7 +147,31 @@ const Pixel& Image::at(int x,int y) const {
 bool PieceKey::operator<(const PieceKey& o) const {return std::tie(catalog,category,id)<std::tie(o.catalog,o.category,o.id);}
 Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){}
 void Layer::setOpacity(float value){opacity_=unit(value);}
+void Layer::setBlur(float value){blur_=unit(value);}
+void Layer::beginStroke(Brush brush,Point point){
+    if(active_)throw std::logic_error("stroke already active");
+    Stroke s{brush,{point}};validate(s,raster_);
+    std::size_t n=1;for(const auto& old:history_)n+=old.points.size();
+    if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
+    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());
+}
+void Layer::appendPoint(Point point){
+    if(!active_)throw std::logic_error("no active stroke");
+    Stroke next{active_->brush,{point}};validate(next,raster_);
+    std::size_t n=active_->points.size()+1;
+    for(const auto& old:history_)n+=old.points.size();
+    if(n>maxPoints)throw std::length_error("layer painting history full");
+    Point prev=active_->points.back();active_->points.push_back(next.points.front());
+    segment(raster_,active_->brush,prev,active_->points.back());
+}
+void Layer::endStroke(){
+    if(!active_)throw std::logic_error("no active stroke");
+    history_.push_back(std::move(*active_));active_.reset();redo_.clear();
+}
+void Layer::cancelStroke(){if(active_){active_.reset();rebuild();}}
+
 void Layer::paint(Stroke s) {
+    if(active_)throw std::logic_error("stroke already active");
     validate(s,raster_);
     std::size_t points=s.points.size();
     for(const auto& old:history_) points+=old.points.size();
@@ -151,10 +185,12 @@ void Layer::rebuild() {
     for(const auto& s:history_) rasterize(raster_,s);
 }
 bool Layer::undo(){
+    if(active_)throw std::logic_error("stroke active");
     if(history_.empty()) return false;
     redo_.push_back(std::move(history_.back())); history_.pop_back(); rebuild(); return true;
 }
 bool Layer::redo(){
+    if(active_)throw std::logic_error("stroke active");
     if(redo_.empty()) return false;
     history_.push_back(std::move(redo_.back())); redo_.pop_back(); rasterize(raster_,history_.back()); return true;
 }
@@ -186,8 +222,8 @@ Image Piece::renderOn(const Image& recolored) const{
             apply(out,texture,weave_->blend,weave_->opacity,editableMask_);
         }
         auto it=layers_.find(ch);
-        if(it!=layers_.end() && it->second.visible() && it->second.opacity()>0 && !it->second.strokes().empty())
-            apply(out,it->second.raster(),it->second.blend(),it->second.opacity(),editableMask_);
+        if(it!=layers_.end() && it->second.visible() && it->second.opacity()>0 && (!it->second.strokes().empty()||it->second.strokeActive()))
+            apply(out,it->second.raster(),it->second.blend(),it->second.opacity(),editableMask_,it->second.blur());
     }
     return out;
 }

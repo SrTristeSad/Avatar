@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 16, 0.16.0)
+# Avatar Studio Native — núcleo C++ (etapa 17, 0.17.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -680,11 +680,31 @@ com uma mesa digitalizadora e driver Windows Ink.
   e individuais, rejeição de lote inválido, undo/redo e roundtrip de
   preferências com PNG incorporado. A latência física ainda não foi medida.
 
+## Ferramentas geométricas e conta-gotas (etapa 17)
+
+- Seletor de ferramentas na aba Pintura: pincel livre, linha, retângulo,
+  elipse, estampa única e conta-gotas. Linha e formas são contornos
+  pintados pelo pincel selecionado, não objetos vetoriais editáveis nem
+  preenchimentos. Elipse é aproximada por 24–512 segmentos.
+- Durante o arraste, o controlador mantém somente a geometria temporária;
+  Win32 desenha uma guia pontilhada sobre a prévia, sem rasterizar ou
+  modificar o projeto. Ao soltar, o núcleo cria um único traço
+  descritivo, com pressão constante, sujeito à máscara da peça e
+  aos ajustes do pincel/camada. Esc ou cancelamento de captura descarta
+  a guia sem tocar no histórico.
+- A estampa única aplica uma só marca no ponto de soltura, inclusive
+  PNG importado. Conta-gotas amostra a composição na resolução de prévia
+  atual, ignora pixels transparentes e adota a cor RGB opaca no pincel.
+  Não altera as cores da peça nem o documento.
+- Formas e estampas usam o mesmo formato de traço .avatar existente.
+  Testes de raster, cancelamento, undo/redo, eventos em lote e reabertura
+  verificam a continuidade do projeto.
+
 ## Próximas migrações
 
 1. Refinar a composição e prévia durante traços, validar em uma mesa
    digitalizadora real e com o acervo privado.
-2. Avaliar componentes adicionais do Krita e novas ferramentas de pintura.
+2. Avaliar componentes adicionais do Krita, preenchimento e seleção de áreas.
 
 Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo de operações fora
@@ -692,4 +712,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 15 passou no CI; a etapa 16 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 16 passou no CI; a etapa 17 requer nova compilação e validação visual.

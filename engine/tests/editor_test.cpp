@@ -57,6 +57,50 @@ int main(){
     sequential.endStroke();batched.endStroke();
     CHECK(batched.strokes().size()==1&&batched.strokes()[0].points.size()==4);
     CHECK(batched.undo()&&batched.redo()&&batched.raster().pixels()==before);
+    // Geometry shares the same stroke history, masks, brushes and project format.
+    auto rectPath=shapePath(PaintTool::Rectangle,{90,65,.1f},{20,15,.8f});
+    CHECK(rectPath.size()==5&&rectPath[0].x==20&&rectPath[0].y==15&&rectPath[4].x==20&&rectPath[4].y==15);
+    auto ellipsePath=shapePath(PaintTool::Ellipse,{15,20,0},{100,85,0});
+    CHECK(ellipsePath.size()>=25&&ellipsePath.size()<=513&&ellipsePath.front().x==ellipsePath.back().x);
+    for(auto p:ellipsePath)CHECK(p.x>=15&&p.x<=100&&p.y>=20&&p.y<=85&&p.pressure==1);
+    CHECK(shapePath(PaintTool::Ellipse,{20,10,1},{20,90,1}).size()==2);
+    EditorSession tools(t.path,size);
+    tools.engine().select(Category::Eyes,0); // Opaque synthetic eyes would obscure the garment.
+    auto clean=tools.engine().render();
+    Rect geometryView{20,30,276,286};
+    tools.brush().size=6;tools.brush().color={230,10,40,255};
+    tools.setPaintTool(PaintTool::Rectangle);
+    CHECK(tools.beginStroke(geometryView,60,60));
+    tools.appendStroke(geometryView,220,240,.2f);
+    CHECK(tools.shapeActive()&&tools.strokeActive()&&tools.shapePreview().size()==5);
+    CHECK(!tools.dirty()&&tools.engine().editedPiece(Category::Outfit)==nullptr&&tools.engine().render().pixels()==clean.pixels());
+    tools.cancelStroke();CHECK(!tools.strokeActive()&&!tools.dirty());
+    CHECK(tools.beginStroke(geometryView,60,60));
+    tools.appendStroke(geometryView,220,240,.2f);tools.endStroke();
+    CHECK(tools.dirty()&&!tools.shapeActive());
+    auto painted=tools.engine().render();CHECK(painted.pixels()!=clean.pixels());
+    auto* geometryPiece=tools.engine().editedPiece(Category::Outfit);
+    CHECK(geometryPiece&&geometryPiece->layer(Channel::Drawing).strokes().size()==1);
+    CHECK(geometryPiece->layer(Channel::Drawing).strokes().front().points.size()==5);
+    CHECK(tools.undo()&&tools.engine().render().pixels()==clean.pixels());
+    CHECK(tools.redo()&&tools.engine().render().pixels()==painted.pixels());
+    tools.setPaintTool(PaintTool::Line);CHECK(tools.beginStroke(geometryView,60,80));
+    std::array<CanvasSample,3> lineSamples{{{100,90,.2f},{120,110,.4f},{200,180,.1f}}};
+    tools.appendStroke(geometryView,lineSamples);CHECK(tools.shapePreview().size()==2);tools.endStroke();
+    CHECK(geometryPiece->layer(Channel::Drawing).strokes().back().points.size()==2);
+    tools.setPaintTool(PaintTool::Ellipse);CHECK(tools.beginStroke(geometryView,80,90));
+    tools.appendStroke(geometryView,200,210);tools.endStroke();
+    CHECK(geometryPiece->layer(Channel::Drawing).strokes().back().points.size()>=25);
+    tools.setPaintTool(PaintTool::Stamp);CHECK(tools.beginStroke(geometryView,90,100));
+    tools.appendStroke(geometryView,170,160);tools.endStroke();
+    CHECK(geometryPiece->layer(Channel::Drawing).strokes().back().points.size()==1);
+    auto geometryProject=t.path/"geometry.avatar";tools.save(geometryProject);
+    auto full=tools.engine().render();EditorSession reloaded(t.path,size);reloaded.open(geometryProject);
+    CHECK(reloaded.engine().render().pixels()==full.pixels());
+    reloaded.setPaintTool(PaintTool::Eyedropper);auto expected=reloaded.engine().renderPreview(64).at(32,32);
+    CHECK(reloaded.pickBrushColor(geometryView,148,158,64)&&!reloaded.dirty());
+    CHECK(reloaded.brush().color==(Pixel{expected.r,expected.g,expected.b,255}));
+    CHECK(!reloaded.pickBrushColor(geometryView,19,158,64)&&!reloaded.beginStroke(geometryView,148,158));
     EditorSession e(t.path,size);CHECK(!e.dirty()&&e.canPaint()&&e.colorCount()==3);
     auto firstThumb=e.assetThumbnail(1);CHECK(firstThumb.width()==80&&e.thumbnailCacheEntries()==1);
     CHECK(e.assetThumbnail(1).pixels()==firstThumb.pixels()&&e.thumbnailCacheEntries()==1);
@@ -144,5 +188,5 @@ int main(){
     CHECK(e.eyeStyle(EyeSide::Right)==28&&e.engine().state().eyes.heterochromia&&e.engine().state().eyes.pupil==.75f);
     CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add&&e.layerBlur()==.22f&&e.layerVisible());e.select(0);CHECK(!e.canPaint());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
-    std::cout<<"Native editor controller: batched input, brush preferences, eyes, thumbnails, strokes, files and modes passed\n";
+    std::cout<<"Native editor controller: geometric tools, eyedropper, batched input, preferences and project persistence passed\n";
 }

@@ -58,6 +58,29 @@ Image makeThumbnail(const Image& source,int size){
     }
     return out;
 }
+std::vector<Point> shapePath(PaintTool tool,Point start,Point end){
+    auto valid=[](float n){return std::isfinite(n)&&n>=0&&n<=8192;};
+    if(!valid(start.x)||!valid(start.y)||!valid(end.x)||!valid(end.y))
+        throw std::invalid_argument("invalid shape coordinates");
+    start.pressure=end.pressure=1;
+    if(tool==PaintTool::Stamp)return {end};
+    if(tool==PaintTool::Line)return {start,end};
+    if(tool!=PaintTool::Rectangle&&tool!=PaintTool::Ellipse)throw std::invalid_argument("invalid geometric tool");
+    float left=std::min(start.x,end.x),right=std::max(start.x,end.x);
+    float top=std::min(start.y,end.y),bottom=std::max(start.y,end.y);
+    if(right-left<.01f||bottom-top<.01f)return {start,end};
+    if(tool==PaintTool::Rectangle)return {{left,top,1},{right,top,1},{right,bottom,1},{left,bottom,1},{left,top,1}};
+    constexpr float pi=3.14159265358979323846f;
+    float rx=(right-left)*.5f,ry=(bottom-top)*.5f,cx=left+rx,cy=top+ry;
+    // Smooth the outline without creating unbounded numbers of history points.
+    int count=static_cast<int>(std::clamp(std::ceil(2*pi*std::max(rx,ry)/5),24.f,512.f));
+    std::vector<Point> path;path.reserve(static_cast<std::size_t>(count)+1);
+    for(int i=0;i<count;++i){
+        float a=2*pi*i/count;
+        path.push_back({std::clamp(cx+rx*std::cos(a),left,right),std::clamp(cy+ry*std::sin(a),top,bottom),1});
+    }
+    path.push_back(path.front());return path;
+}
 EditorSession::EditorSession(const std::filesystem::path& root,int size):engine_(root,size){}
 void EditorSession::setCategory(Category c){categoryDirectory(c);cancelStroke();category_=c;}
 void EditorSession::setChannel(Channel c){
@@ -120,7 +143,7 @@ Image EditorSession::brushPreview(int width,int height)const{
 }
 int EditorSession::previewResolution(int requested,bool adaptive)const{
     if(requested<1)throw std::invalid_argument("invalid preview resolution");
-    return std::min({engine_.canvasSize(),requested,adaptive&&strokeActive()?500:engine_.canvasSize()});
+    return std::min({engine_.canvasSize(),requested,adaptive&&strokeLayer_?500:engine_.canvasSize()});
 }
 unsigned EditorSession::colorCount()const noexcept{
     switch(category_){
@@ -177,20 +200,56 @@ Point EditorSession::point(Rect viewport,int x,int y,float pressure)const{
     };
     return {coord(x,viewport.x0,viewport.width()),coord(y,viewport.y0,viewport.height()),pressure};
 }
+bool EditorSession::pickBrushColor(Rect viewport,int x,int y,int previewSize){
+    if(strokeActive()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    auto image=engine_.renderPreview(previewResolution(previewSize,false));
+    int sx=static_cast<int>(static_cast<std::int64_t>(x-viewport.x0)*image.width()/viewport.width());
+    int sy=static_cast<int>(static_cast<std::int64_t>(y-viewport.y0)*image.height()/viewport.height());
+    const auto p=image.at(sx,sy);
+    if(!p.a)return false;
+    brush_.color={p.r,p.g,p.b,255};return true;
+}
+void EditorSession::setPaintTool(PaintTool tool){
+    if(tool<PaintTool::Freehand||tool>PaintTool::Eyedropper)throw std::invalid_argument("invalid paint tool");
+    cancelStroke();paintTool_=tool;
+}
+std::vector<Point> EditorSession::shapePreview()const{
+    if(!pendingShape_)return {};
+    return shapePath(paintTool_,pendingShape_->start,pendingShape_->end);
+}
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
-    auto& target=layer();target.beginStroke(brush_,point(viewport,x,y,pressure));strokeLayer_=&target;
+    auto p=point(viewport,x,y,pressure);
+    if(paintTool_==PaintTool::Eyedropper)return false;
+    if(paintTool_!=PaintTool::Freehand){
+        pendingShape_=PendingShape{normalizeBrush(brush_),p,p};return true;
+    }
+    auto& target=layer();target.beginStroke(brush_,p);strokeLayer_=&target;
     return true;
 }
-void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){if(strokeLayer_&&!viewport.empty())strokeLayer_->appendPoint(point(viewport,x,y,pressure));}
+void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
+    if(viewport.empty())return;
+    if(pendingShape_)pendingShape_->end=point(viewport,x,y,pressure);
+    else if(strokeLayer_)strokeLayer_->appendPoint(point(viewport,x,y,pressure));
+}
 void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> samples){
-    if(!strokeLayer_||viewport.empty()||samples.empty())return;
+    if(viewport.empty()||samples.empty())return;
+    if(pendingShape_){auto sample=samples.back();pendingShape_->end=point(viewport,sample.x,sample.y,sample.pressure);return;}
+    if(!strokeLayer_)return;
     std::vector<Point> points;points.reserve(samples.size());
     for(auto sample:samples)points.push_back(point(viewport,sample.x,sample.y,sample.pressure));
     strokeLayer_->appendPoints(points);
 }
-void EditorSession::endStroke(){if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}}
-void EditorSession::cancelStroke(){if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}}
+void EditorSession::endStroke(){
+    if(pendingShape_){
+        auto points=shapePreview();
+        layer().paint({pendingShape_->brush,std::move(points)});pendingShape_.reset();markDirty();
+    }else if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
+}
+void EditorSession::cancelStroke(){
+    pendingShape_.reset();
+    if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}
+}
 bool EditorSession::undo(){cancelStroke();if(!canPaint()||!canUndo())return false;bool result=layer().undo();if(result)markDirty();return result;}
 bool EditorSession::redo(){cancelStroke();if(!canPaint()||!canRedo())return false;bool result=layer().redo();if(result)markDirty();return result;}
 void EditorSession::stampImage(const std::filesystem::path& png,ImageBrushMode mode){

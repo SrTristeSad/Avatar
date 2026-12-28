@@ -26,6 +26,9 @@ enum class EyeSide { Left, Right };
 const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
+enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper };
+// Geometric tools produce ordinary editable strokes in native pixel coordinates.
+std::vector<Point> shapePath(PaintTool tool,Point start,Point end);
 
 class EditorSession {
 public:
@@ -57,7 +60,12 @@ public:
     Pixel color(unsigned slot)const;
     void setColor(unsigned slot,Pixel color);
     bool canPaint()const;
-    bool strokeActive()const noexcept{return strokeLayer_!=nullptr;}
+    PaintTool paintTool()const noexcept{return paintTool_;}
+    void setPaintTool(PaintTool tool);
+    bool strokeActive()const noexcept{return strokeLayer_!=nullptr||pendingShape_.has_value();}
+    bool shapeActive()const noexcept{return pendingShape_.has_value();}
+    std::vector<Point> shapePreview()const;
+    bool pickBrushColor(Rect viewport,int x,int y,int previewSize);
     // Reject down events outside the artwork, clamp captured motion to it.
     bool beginStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,int x,int y,float pressure=1);
@@ -108,6 +116,9 @@ private:
     std::size_t previousPaintPreset_{};
     std::map<std::size_t,Brush> modifiedPresets_;
     std::optional<Brush> imageBrush_,imageDefault_;
+    PaintTool paintTool_{PaintTool::Freehand};
+    struct PendingShape { Brush brush;Point start,end; };
+    std::optional<PendingShape> pendingShape_;
     Layer* strokeLayer_{};
     bool dirty_{false};
     struct Thumb{std::filesystem::path path;int size;Image image;std::uint64_t used;};

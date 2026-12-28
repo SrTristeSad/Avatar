@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 18, 0.18.0)
+# Avatar Studio Native — núcleo C++ (etapa 19, 0.19.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -220,7 +220,7 @@ auto report = engine.loadProject("C:/Avatar/personagem.avatar");
 
 ### Formato nativo e migração
 
-O formato textual .avatar (avatar-native-3 ou 4 quando há preenchimento, com leitura de versões 1–4) guarda ambos os catálogos,
+O formato textual .avatar (avatar-native-3, 4 com preenchimento ou 5 com traços restritos, leitura 1–5) guarda ambos os catálogos,
 peças selecionadas pelo nome estável do arquivo, paletas, olhos, efeitos,
 ajustes de acabamento, texturas procedurais, pontas e estampas importadas e camadas/traços editáveis,
 inclusive de peças não selecionadas. Não inclui os PNGs do catálogo privado. O arquivo referencia o catálogo
@@ -728,10 +728,38 @@ com uma mesa digitalizadora e driver Windows Ink.
   preenchimento síncrono; desempenho e interação no Windows precisam
   ser medidos com artes reais.
 
+## Seleção de áreas e pintura restrita (etapa 19)
+
+- Seleção retangular por arraste e varinha mágica por material/canal
+  ativo, com tolerância e escolha de regiões conectadas (os mesmos
+  parâmetros do balde). Combinação: substituir, adicionar, subtrair
+  e interseção. Selecionar tudo, inverter e desmarcar (Ctrl+D).
+- Seleção temporária, independente do documento; contorno pontilhado azul
+  sobre a prévia Win32 e contador de pixels. A seleção persiste entre
+  canais e ferramentas, mas é desmarcada ao trocar peça, categoria,
+  modo, projeto ou ao sortear avatar. A seleção vazia bloqueia pintura;
+  desmarcar restaura pintura livre. Retângulo abrange o canvas, e a
+  composição continua protegendo a máscara original de cada peça.
+- Pincel, borracha, formas e estampas são recortados por segmentos
+  horizontais durante a rasterização, inclusive na reconstrução do
+  histórico. O balde intersecta a seleção antes da busca, impedindo
+  atravessar regiões não selecionadas. As máscaras são imutáveis e
+  compartilhadas entre traços, não uma cópia integral por operação.
+- Projetos com traços recortados usam avatar-native-5; máscaras são
+  incorporadas uma vez por objeto, compartilhadas na leitura. Formatos
+  1–4 continuam legíveis, e salvar sem traços recortados mantém 3/4.
+  Limites: 65.536 segmentos por seleção, 262.144 segmentos de máscaras
+  distintas por histórico de camada, 64 MiB para máscaras incorporadas.
+  A seleção de interface não é persistida; somente os recortes necessários
+  para reproduzir o desenho. Versões anteriores não leem o formato 5.
+- Testes de operações booleanas com máscaras aleatórias, clip de traços
+  e borracha, varinha, balde e replay, além de reabertura de projeto com
+  pincéis, estampas, seleção compartilhada e preenchimento.
+
 ## Próximas migrações
 
-1. Seleção de áreas e operações restritas à seleção, incluindo
-   marcação visual não destrutiva.
+1. Laço e refinamento das seleções, operações de movimentação e
+   transformação da pintura.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -741,4 +769,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 17 passou no CI; a etapa 18 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 18 passou no CI; a etapa 19 requer nova compilação e validação visual.

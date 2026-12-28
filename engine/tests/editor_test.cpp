@@ -117,6 +117,36 @@ int main(){
     CHECK(reopened.engine().render().pixels()==mixedFrame.pixels()&&!reopened.dirty());
     auto& mixedLayer=reopened.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
     CHECK(mixedLayer.strokes()[0].fill.size()==static_cast<std::size_t>(size)&&mixedLayer.strokes()[1].brush.image.get());
+    // Selection is transient UI state; clipped historical strokes persist.
+    EditorSession selectionEditor(t.path,size);selectionEditor.engine().select(Category::Eyes,0);
+    selectionEditor.setPaintTool(PaintTool::SelectRectangle);
+    CHECK(selectionEditor.beginStroke(geometryView,60,70));selectionEditor.appendStroke(geometryView,180,190);selectionEditor.endStroke();
+    CHECK(selectionEditor.selection()&&selectionEditor.selection()->pixelCount()==60*60&&!selectionEditor.dirty());
+    CHECK(selectionEditor.engine().editedPiece(Category::Outfit)==nullptr);
+    auto savedMask=selectionEditor.selection();
+    selectionEditor.setPaintTool(PaintTool::Freehand);selectionEditor.brush().size=32;selectionEditor.brush().color={235,40,80,255};
+    CHECK(selectionEditor.beginStroke(geometryView,60,120));selectionEditor.appendStroke(geometryView,230,120);selectionEditor.endStroke();
+    selectionEditor.setPaintTool(PaintTool::Line);CHECK(selectionEditor.beginStroke(geometryView,70,130));selectionEditor.appendStroke(geometryView,230,130);selectionEditor.endStroke();
+    auto& selectedLayer=selectionEditor.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    CHECK(selectedLayer.strokes()[0].selection==savedMask&&selectedLayer.strokes()[1].selection==savedMask);
+    for(int y=0;y<size;++y)for(int x=0;x<size;++x)if(!savedMask->contains(x,y))CHECK(!selectedLayer.pixelAt(x,y).a);
+    auto selectedPng=t.path/"selected-stamp.png";savePng(selectedPng,Image(6,6,{44,210,90,255}));
+    selectionEditor.stampImage(selectedPng);selectionEditor.setPaintTool(PaintTool::Stamp);
+    CHECK(selectionEditor.beginStroke(geometryView,120,145));selectionEditor.endStroke();
+    selectionEditor.setPaintTool(PaintTool::Fill);selectionEditor.brush().color={23,60,180,255};
+    CHECK(selectionEditor.fillAt(geometryView,170,180));
+    CHECK(selectedLayer.strokes()[2].selection==savedMask&&!selectedLayer.strokes()[3].fill.empty());
+    selectionEditor.clearSelection();CHECK(!selectionEditor.selection());
+    auto selectionPath=t.path/"selected.avatar";selectionEditor.save(selectionPath);
+    {std::ifstream in(selectionPath);std::string line;int masks=0;bool v5=false;while(std::getline(in,line)){if(line.starts_with("selection."))++masks;if(line=="format=avatar-native-5")v5=true;}CHECK(v5&&masks==1);}
+    EditorSession selectionReload(t.path,size);selectionReload.open(selectionPath);
+    CHECK(!selectionReload.selection()&&selectionReload.engine().render().pixels()==selectionEditor.engine().render().pixels());
+    const auto& loadedSelectionLayer=selectionReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
+    CHECK(loadedSelectionLayer.strokes()[0].selection==loadedSelectionLayer.strokes()[1].selection&&loadedSelectionLayer.strokes()[2].brush.image.get()&&!loadedSelectionLayer.strokes()[3].fill.empty());
+    selectionReload.setPaintTool(PaintTool::MagicWand);selectionReload.fillOptions().tolerance=0;
+    CHECK(selectionReload.wandAt(geometryView,220,240)&&selectionReload.selection()&&!selectionReload.dirty());
+    selectionReload.setChannel(Channel::Shadow);CHECK(selectionReload.selection());
+    selectionReload.setCategory(Category::Body);CHECK(!selectionReload.selection());
     EditorSession e(t.path,size);CHECK(!e.dirty()&&e.canPaint()&&e.colorCount()==3);
     auto firstThumb=e.assetThumbnail(1);CHECK(firstThumb.width()==80&&e.thumbnailCacheEntries()==1);
     CHECK(e.assetThumbnail(1).pixels()==firstThumb.pixels()&&e.thumbnailCacheEntries()==1);

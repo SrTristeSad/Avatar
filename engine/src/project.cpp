@@ -18,6 +18,7 @@ namespace avatar {
 namespace {
 using Records=std::map<std::string,std::string>;
 constexpr std::size_t maxProject=32*1024*1024;
+constexpr std::size_t maxSelectionMemory=64*1024*1024;
 constexpr std::size_t maxRecords=200000;
 constexpr std::size_t maxPoints=12000;
 constexpr std::size_t maxStrokes=600;
@@ -139,7 +140,7 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
         std::filesystem::rename(temp,path);
     }catch(...){std::error_code ec;std::filesystem::remove(temp,ec);throw;}
 }
-std::string strokeText(const Stroke& stroke,int imageId){
+std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0){
     const auto& b=stroke.brush;
     if(!stroke.fill.empty()){
         std::string s="fill,"+color(b.color)+","+value(b.flow)+","+value(b.erase);
@@ -150,12 +151,13 @@ std::string strokeText(const Stroke& stroke,int imageId){
     s+=","+value(static_cast<int>(b.tip))+","+value(b.aspect)+","+value(b.rotation)+","+value(b.spacing)
        +","+value(static_cast<int>(b.pressureCurve))+","+value(b.sizePressure)+","+value(b.flowPressure)
        +","+value(static_cast<int>(b.texture))+","+value(b.textureAmount)+","+value(b.textureSeed)+","+value(imageId);
+    if(selectionId)s+=","+value(selectionId);
     for(auto p:stroke.points)s+=";"+value(p.x)+","+value(p.y)+","+value(p.pressure);
     return s;
 }
-Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr){
+Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr){
     if(s.starts_with("fill,")){
-        if(legacy||version!=4)throw std::runtime_error("unexpected fill operation");
+        if(legacy||version<4)throw std::runtime_error("unexpected fill operation");
         auto parts=split(s,';');
         if(parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid fill span count");
         auto h=split(parts[0],',');if(h.size()!=4)throw std::runtime_error("invalid fill header");
@@ -174,7 +176,7 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
         if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
         b={legacyColor,number<float>(head[0])*scale,number<float>(head[1]),number<float>(head[2]),boolean(head[3]),false};
     }else{
-        if(head.size()!=(version>=3?17u:version==2?16u:6u))throw std::runtime_error("invalid native stroke");
+        if(head.size()!=(version>=3?17u:version==2?16u:6u)&&!(version==5&&head.size()==18))throw std::runtime_error("invalid native stroke");
         b={pixel(head[0]),number<float>(head[1]),number<float>(head[2]),number<float>(head[3]),boolean(head[4]),boolean(head[5])};
         if(version>=2){
             auto tip=number<int>(head[6]),curve=number<int>(head[10]),texture=number<int>(head[13]);
@@ -193,6 +195,11 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
                     auto it=images->find(id);
                     if(it==images->end())throw std::runtime_error("missing brush image");
                     b.image=it->second;
+                }
+                if(head.size()==18){
+                    int selectionId=number<int>(head[17]);
+                    if(selectionId<=0||!selections||!selections->contains(selectionId))throw std::runtime_error("missing stroke selection");
+                    stroke.selection=selections->at(selectionId);
                 }
             }
         }
@@ -318,6 +325,21 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
         r["brushImage."+std::to_string(id)]=value(image->width())+","+value(image->height())+","+encode(raw);
         imageIds.emplace(image,id);return id;
     };
+    std::map<const SelectionMask*,int> selectionIds;
+    std::size_t selectionMemory=0;
+    auto selectionId=[&](const SelectionPtr& selection){
+        if(!selection)return 0;
+        auto found=selectionIds.find(selection.get());if(found!=selectionIds.end())return found->second;
+        int id=static_cast<int>(selectionIds.size()+1);
+        auto bytes=(static_cast<std::size_t>(selection->height())+1)*sizeof(std::uint32_t)+selection->spans().size()*sizeof(FillSpan);
+        if(bytes>maxSelectionMemory-selectionMemory)throw std::runtime_error("embedded selection memory limit");
+        selectionMemory+=bytes;
+        std::string encoded=value(selection->width())+","+value(selection->height());
+        for(auto run:selection->spans())encoded+=";"+std::to_string(run.y)+","+std::to_string(run.x0)+","+std::to_string(run.x1);
+        if(embeddedBytes+encoded.size()>maxProject)throw std::runtime_error("embedded selections exceed project size limit");
+        embeddedBytes+=encoded.size();r["selection."+std::to_string(id)]=std::move(encoded);
+        selectionIds.emplace(selection.get(),id);return id;
+    };
     for(const auto& [key,loaded]:loaded_){
         if(!loaded.edited)continue;
         auto p=piecePrefix(key.mode,key.category,key.filename);
@@ -329,8 +351,9 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                if(!stroke.fill.empty())r["format"]="avatar-native-4";
-                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image));
+                if(stroke.selection)r["format"]="avatar-native-5";
+                else if(!stroke.fill.empty()&&r["format"]!="avatar-native-5")r["format"]="avatar-native-4";
+                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image),selectionId(stroke.selection));
             }
         }
     }
@@ -345,8 +368,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4")){
-        const int version=*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5")){
+        const int version=*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -374,6 +397,26 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             }
             if(!images.emplace(id,BrushImage(std::move(image))).second)
                 throw std::runtime_error("duplicate embedded brush ID");
+        }
+        std::map<int,SelectionPtr> selections;
+        std::size_t selectionMemory=0;
+        for(const auto& [key,v]:r){
+            if(!key.starts_with("selection."))continue;
+            if(version!=5)throw std::runtime_error("unexpected selection in old format");
+            int id=number<int>(std::string_view(key).substr(10));auto parts=split(v,';');
+            if(id<=0||parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid embedded selection");
+            auto dims=split(parts[0],',');
+            if(dims.size()!=2||number<int>(dims[0])!=size_||number<int>(dims[1])!=size_)throw std::runtime_error("invalid selection canvas");
+            auto bytes=(static_cast<std::size_t>(size_)+1)*sizeof(std::uint32_t)+(parts.size()-1)*sizeof(FillSpan);
+            if(bytes>maxSelectionMemory-selectionMemory)throw std::runtime_error("embedded selection memory limit");
+            selectionMemory+=bytes;
+            std::vector<FillSpan> runs;runs.reserve(parts.size()-1);
+            for(std::size_t i=1;i<parts.size();++i){
+                auto run=split(parts[i],',');if(run.size()!=3)throw std::runtime_error("invalid selection span");
+                runs.push_back({number<int>(run[0]),number<int>(run[1]),number<int>(run[2])});
+            }
+            auto selection=std::make_shared<SelectionMask>(size_,size_,std::move(runs));
+            if(!selections.emplace(id,std::move(selection)).second)throw std::runtime_error("duplicate selection ID");
         }
         // Parse piece records, then replay in numeric order rather than lexical order.
         struct LayerRecords{std::string header;std::map<int,std::string> strokes;};
@@ -412,7 +455,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
                 int expected=1;
-                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images));}
+                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images,&selections));}
             }
         }
     }else{

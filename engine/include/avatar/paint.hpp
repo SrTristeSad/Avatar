@@ -96,7 +96,28 @@ inline constexpr std::size_t maxFillSpans=65536,maxLayerFillSpans=262144;
 struct FillOptions {int tolerance{16};bool contiguous{true};float opacity{1};bool erase{false};};
 std::vector<FillSpan> findFillSpans(const Image& reference,std::span<const std::uint8_t> mask,
                                     int x,int y,int tolerance,bool contiguous=true);
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; };
+// Immutable run mask shared by every stroke painted under the same selection.
+class SelectionMask {
+public:
+    SelectionMask(int width,int height,std::vector<FillSpan> runs);
+    int width()const noexcept{return width_;}
+    int height()const noexcept{return height_;}
+    const std::vector<FillSpan>& spans()const noexcept{return runs_;}
+    std::span<const FillSpan> row(int y)const noexcept;
+    bool contains(int x,int y)const noexcept;
+    std::size_t pixelCount()const noexcept{return pixels_;}
+private:
+    int width_,height_;
+    std::vector<FillSpan> runs_;
+    std::vector<std::uint32_t> rows_;
+    std::size_t pixels_{};
+};
+using SelectionPtr=std::shared_ptr<const SelectionMask>;
+enum class SelectionMode { Replace, Add, Subtract, Intersect };
+SelectionPtr rectangleSelection(int width,int height,Rect area);
+SelectionPtr combineSelection(SelectionPtr current,SelectionPtr incoming,SelectionMode mode);
+SelectionPtr invertSelection(const SelectionMask& mask);
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -172,7 +193,7 @@ public:
 
     // Each call is one undoable stroke. Source pixels stay untouched.
     void paint(Stroke stroke);
-    void beginStroke(Brush brush,Point point);
+    void beginStroke(Brush brush,Point point,SelectionPtr selection={});
     void appendPoint(Point point);
     void appendPoints(std::span<const Point> points);
     void endStroke();
@@ -206,6 +227,7 @@ private:
     struct CachedDelta{detail::TiledRaster::Delta delta;Rect before,after;};
     void include(const Brush& brush,Point point);
     void include(const Stroke& stroke);
+    void checkSelectionBudget(const SelectionPtr& selection)const;
     void changed() noexcept;
     friend class Piece;
     detail::TiledRaster raster_;
@@ -247,9 +269,11 @@ public:
 
     Rect sourceBounds() const noexcept {return sourceBounds_;}
     void setEditableMask(std::vector<std::uint8_t> mask);
-    bool floodFill(Channel channel,int x,int y,Pixel color,FillOptions options);
+    SelectionPtr selectRegion(Channel channel,int x,int y,int tolerance,bool contiguous)const;
+    bool floodFill(Channel channel,int x,int y,Pixel color,FillOptions options,SelectionPtr selection={});
     std::array<std::uint64_t,6> renderStamp() const noexcept;
 private:
+    Image fillReference(Channel channel)const;
     Image source_;
     // Optional material coverage, 0 = protected, 255 = editable.
     std::vector<std::uint8_t> editableMask_;

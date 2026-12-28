@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -206,8 +206,8 @@ struct App{
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
-        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica"})item(PaintToolBox,t);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -239,6 +239,16 @@ struct App{
         button(FillErase,23,12,348,308,L"Apagar área do canal",BS_AUTOCHECKBOX);
         label(23,12,396,308,L"Referência: material e pintura do canal.");
         label(23,12,420,308,L"Respeita a máscara editável da peça.");
+        label(24,12,171,308,L"Combinar seleção");
+        combo(SelectionModeBox,24,12,192,308);
+        for(auto t:{L"Substituir",L"Adicionar",L"Subtrair",L"Interseção"})item(SelectionModeBox,t);
+        slider(SelectionTolerance,24,233,L"Tolerância da varinha (0–255)",255);
+        button(SelectionContiguous,24,12,282,308,L"Somente área conectada",BS_AUTOCHECKBOX);
+        button(SelectAllBtn,24,12,323,150,L"Selecionar tudo");
+        button(InvertSelectionBtn,24,170,323,150,L"Inverter");
+        button(ClearSelectionBtn,24,12,359,308,L"Desmarcar (Ctrl+D)");
+        add(SelectionInfo,24,12,402,308,19,L"STATIC",L"Sem seleção",SS_LEFT);
+        label(24,12,428,308,L"Use o pincel ou balde dentro da região.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -402,6 +412,12 @@ struct App{
         EnableWindow(control(Undo),session->canPaint()&&session->canUndo());
         EnableWindow(control(Redo),session->canPaint()&&session->canRedo());
     }
+    void syncSelection(){
+        const auto& mask=session->selection();
+        setText(SelectionInfo,mask?L"Selecionados: "+std::to_wstring(mask->pixelCount())+L" pixels":L"Sem seleção (pintura livre)");
+        EnableWindow(control(ClearSelectionBtn),static_cast<bool>(mask));
+        EnableWindow(control(InvertSelectionBtn),static_cast<bool>(mask));
+    }
     void syncPaint(){
         choose(PaintToolBox,static_cast<int>(session->paintTool()));
         choose(PaintCategoryBox,static_cast<int>(session->category())-1);
@@ -413,6 +429,8 @@ struct App{
         const auto& fill=session->fillOptions();
         slide(FillTolerance,fill.tolerance);slide(FillOpacity,int(fill.opacity*100));
         check(FillContiguous,fill.contiguous);check(FillErase,fill.erase);
+        choose(SelectionModeBox,static_cast<int>(session->selectionMode()));
+        slide(SelectionTolerance,fill.tolerance);check(SelectionContiguous,fill.contiguous);syncSelection();
         SendMessageW(control(BrushSize),TBM_SETRANGEMAX,TRUE,b.image.get()?2000:500);
         slide(BrushSize,int(b.size));slide(BrushFlow,int(b.flow*100));slide(BrushSoftness,int(b.softness*100));
         slide(BrushRotation,int(std::fmod(b.rotation+360.f,360.f)));
@@ -438,6 +456,10 @@ struct App{
     }
     bool beginPaint(int x,int y,float pressure=1){
         if(tab!=2)return false;
+        if(session->paintTool()==PaintTool::MagicWand){
+            if(session->wandAt(viewport(),x,y)){syncSelection();InvalidateRect(canvas,nullptr,FALSE);}
+            return false;
+        }
         if(session->paintTool()==PaintTool::Fill){
             if(session->fillAt(viewport(),x,y))requestFrame();
             return false;
@@ -464,7 +486,43 @@ struct App{
         auto mem=e.memoryStats();std::wstring message=L"Prévia "+std::to_wstring(frameSize)+L" px    |    Zoom "+std::to_wstring(static_cast<int>(view.zoom()*100))+L"%    |    "+std::to_wstring(mem.estimatedBytes()/1048576)+L" MiB em buffers";
         if(!e.selected(Category::Body))message+=L"    |    Selecione uma pasta com assets";
         if(session->dirty())message+=L"    |    Alterações não salvas";
-        syncHistory();SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
+        syncHistory();syncSelection();SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
+    }
+    void drawSelection(HDC dc,Rect dest){
+        auto mask=session->selection();if(tab!=2||!mask||!mask->pixelCount())return;
+        int saved=SaveDC(dc);if(!saved)return;
+        IntersectClipRect(dc,dest.x0,dest.y0,dest.x1,dest.y1);
+        HPEN pen=CreatePen(PS_DOT,1,RGB(110,205,255));
+        if(!pen){RestoreDC(dc,saved);return;}
+        SelectObject(dc,pen);SetBkMode(dc,TRANSPARENT);
+        std::vector<POINT> vertices;std::vector<DWORD> counts;
+        auto flush=[&]{
+            if(!counts.empty())PolyPolyline(dc,vertices.data(),counts.data(),static_cast<DWORD>(counts.size()));
+            vertices.clear();counts.clear();
+        };
+        double scale=dest.width()/static_cast<double>(mask->width());
+        auto map=[&](int x,int y){return POINT{dest.x0+static_cast<LONG>(std::lround(x*scale)),dest.y0+static_cast<LONG>(std::lround(y*scale))};};
+        auto edge=[&](int x0,int y0,int x1,int y1){
+            auto a=map(x0,y0),b=map(x1,y1);
+            if(a.x==b.x&&a.y==b.y)return;
+            vertices.push_back(a);vertices.push_back(b);counts.push_back(2);
+            if(counts.size()==8192)flush();
+        };
+        auto horizontal=[&](FillSpan run,int y,int neighbor){
+            auto other=mask->row(neighbor);
+            auto it=std::lower_bound(other.begin(),other.end(),run.x0,[](FillSpan a,int x){return a.x1<=x;});
+            int start=run.x0;
+            for(;it!=other.end()&&it->x0<run.x1;++it){
+                if(start<it->x0)edge(start,y,std::min(run.x1,it->x0),y);
+                start=std::max(start,it->x1);if(start>=run.x1)return;
+            }
+            if(start<run.x1)edge(start,y,run.x1,y);
+        };
+        for(auto run:mask->spans()){
+            edge(run.x0,run.y,run.x0,run.y+1);edge(run.x1,run.y,run.x1,run.y+1);
+            horizontal(run,run.y,run.y-1);horizontal(run,run.y+1,run.y+1);
+        }
+        flush();RestoreDC(dc,saved);DeleteObject(pen);
     }
     void paintCanvas(){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(canvas,&ps);
@@ -480,6 +538,7 @@ struct App{
             SetBkMode(dc,TRANSPARENT);SetTextColor(dc,foreground);
             DrawTextW(dc,L"Selecione a pasta de artes",-1,&frame,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }
+        drawSelection(dc,view);
         if(session->shapeActive()){
             auto path=session->shapePreview();
             std::vector<POINT> screen;screen.reserve(path.size());
@@ -520,9 +579,12 @@ struct App{
                 case ChannelBox:session->setChannel(static_cast<Channel>(n));sync();break;
                 case PaintToolBox:
                     session->setPaintTool(static_cast<PaintTool>(n));
-                    if(session->paintTool()==PaintTool::Fill)paintPanel=3;else if(paintPanel==3)paintPanel=0;
+                    if(session->paintTool()==PaintTool::Fill)paintPanel=3;
+                    else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand)paintPanel=4;
+                    else if(paintPanel>=3)paintPanel=0;
                     choose(PaintPanel,paintPanel);layout();syncPaint();return;
                 case PaintPanel:paintPanel=n;layout();syncPaint();return;
+                case SelectionModeBox:session->setSelectionMode(static_cast<SelectionMode>(n));return;
                 case PresetBox:
                     if(static_cast<std::size_t>(n)<brushPresets().size())session->usePreset(brushPresets()[n].id);
                     else if(session->hasImageBrush())session->useImageBrush();
@@ -567,8 +629,8 @@ struct App{
             }
             case Pressure:session->brush().usePressure=checked(id);refreshBrushPreview();return;
             case QuickEraser:if(tab==2&&session->canPaint()){
-                if(session->paintTool()==PaintTool::Fill||session->paintTool()==PaintTool::Eyedropper)session->setPaintTool(PaintTool::Freehand);
-                if(paintPanel==3){paintPanel=0;choose(PaintPanel,0);layout();}
+                if(session->paintTool()>=PaintTool::Eyedropper)session->setPaintTool(PaintTool::Freehand);
+                if(paintPanel>=3){paintPanel=0;choose(PaintPanel,0);layout();}
                 session->toggleEraser();syncPaint();
             }return;
             case BrushReset:session->resetBrush();syncPaint();return;
@@ -599,10 +661,13 @@ struct App{
             case Background:e.setBackground(checked(id));session->markDirty();break;
             case Raw:e.setRawPreview(checked(id));session->markDirty();break;
             case EffectsEnabled:e.setEffectsEnabled(checked(id));session->markDirty();break;
-            case Random:e.randomize();session->markDirty();sync();break;
+            case Random:session->clearSelection();e.randomize();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
-            case FillContiguous:session->fillOptions().contiguous=checked(id);return;
+            case SelectAllBtn:session->selectAll();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
+            case InvertSelectionBtn:session->invertCurrentSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
+            case ClearSelectionBtn:session->clearSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
+            case SelectionContiguous:case FillContiguous:session->fillOptions().contiguous=checked(id);check(FillContiguous,checked(id));check(SelectionContiguous,checked(id));return;
             case FillErase:session->fillOptions().erase=checked(id);return;
             case FillColor:case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
             case Undo:session->undo();break;
@@ -633,7 +698,7 @@ struct App{
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
             case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
-            case FillTolerance:session->fillOptions().tolerance=n;return;
+            case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
             case BrushFlow:session->brush().flow=value;refreshBrushPreview();return;
@@ -802,7 +867,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(hwnd,show);UpdateWindow(hwnd);
         ACCEL bindings[]={{FVIRTKEY|FCONTROL,'Z',Undo},{FVIRTKEY|FCONTROL,'Y',Redo},
             {FVIRTKEY|FCONTROL|FSHIFT,'Z',Redo},{FVIRTKEY|FCONTROL,'S',Save},
-            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser}};
+            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn}};
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){

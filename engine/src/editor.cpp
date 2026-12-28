@@ -82,13 +82,13 @@ std::vector<Point> shapePath(PaintTool tool,Point start,Point end){
     path.push_back(path.front());return path;
 }
 EditorSession::EditorSession(const std::filesystem::path& root,int size):engine_(root,size){}
-void EditorSession::setCategory(Category c){categoryDirectory(c);cancelStroke();category_=c;}
+void EditorSession::setCategory(Category c){categoryDirectory(c);cancelStroke();if(category_!=c)selection_.reset();category_=c;}
 void EditorSession::setChannel(Channel c){
     if(c<Channel::Drawing||c>Channel::Light)throw std::invalid_argument("invalid painting channel");
     cancelStroke();channel_=c;
 }
-void EditorSession::setMode(Mode m){cancelStroke();engine_.switchMode(m);markDirty();}
-void EditorSession::select(int ordinal){cancelStroke();engine_.select(category_,ordinal);markDirty();}
+void EditorSession::setMode(Mode m){cancelStroke();if(engine_.mode()!=m)selection_.reset();engine_.switchMode(m);markDirty();}
+void EditorSession::select(int ordinal){cancelStroke();if(engine_.selected(category_)!=ordinal)selection_.reset();engine_.select(category_,ordinal);markDirty();}
 void EditorSession::rememberBrush(){
     if(activePreset_==brushPresets().size())imageBrush_=brush_;
     else modifiedPresets_[activePreset_]=brush_;
@@ -213,26 +213,46 @@ bool EditorSession::fillAt(Rect viewport,int x,int y){
     if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
     auto p=point(viewport,x,y,1);int size=engine_.canvasSize();
     int px=std::clamp(static_cast<int>(p.x),0,size-1),py=std::clamp(static_cast<int>(p.y),0,size-1);
-    bool changed=engine_.edit(category_).floodFill(channel_,px,py,brush_.color,fillOptions_);
+    bool changed=engine_.edit(category_).floodFill(channel_,px,py,brush_.color,fillOptions_,selection_);
     if(changed)markDirty();
     return changed;
 }
+void EditorSession::setSelectionMode(SelectionMode mode){
+    if(mode<SelectionMode::Replace||mode>SelectionMode::Intersect)throw std::invalid_argument("invalid selection mode");
+    cancelStroke();selectionMode_=mode;
+}
+void EditorSession::selectAll(){
+    cancelStroke();int size=engine_.canvasSize();selection_=rectangleSelection(size,size,{0,0,size,size});
+}
+void EditorSession::clearSelection(){cancelStroke();selection_.reset();}
+void EditorSession::invertCurrentSelection(){
+    cancelStroke();int size=engine_.canvasSize();
+    selection_=selection_?invertSelection(*selection_):rectangleSelection(size,size,{});
+}
+bool EditorSession::wandAt(Rect viewport,int x,int y){
+    if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    auto p=point(viewport,x,y,1);int size=engine_.canvasSize();
+    auto incoming=engine_.edit(category_).selectRegion(channel_,std::clamp(static_cast<int>(p.x),0,size-1),std::clamp(static_cast<int>(p.y),0,size-1),fillOptions_.tolerance,fillOptions_.contiguous);
+    selection_=combineSelection(selection_,std::move(incoming),selectionMode_);return true;
+}
 void EditorSession::setPaintTool(PaintTool tool){
-    if(tool<PaintTool::Freehand||tool>PaintTool::Fill)throw std::invalid_argument("invalid paint tool");
+    if(tool<PaintTool::Freehand||tool>PaintTool::MagicWand)throw std::invalid_argument("invalid paint tool");
     cancelStroke();paintTool_=tool;
 }
 std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return {};
-    return shapePath(paintTool_,pendingShape_->start,pendingShape_->end);
+    return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_,pendingShape_->start,pendingShape_->end);
 }
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
-    if(strokeActive()||!canPaint()||!layerVisible()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
+    bool selecting=paintTool_==PaintTool::SelectRectangle;
+    if(!selecting&&(!layerVisible()||(selection_&&!selection_->pixelCount())))return false;
     auto p=point(viewport,x,y,pressure);
-    if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill)return false;
+    if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill||paintTool_==PaintTool::MagicWand)return false;
     if(paintTool_!=PaintTool::Freehand){
-        pendingShape_=PendingShape{normalizeBrush(brush_),p,p};return true;
+        pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};return true;
     }
-    auto& target=layer();target.beginStroke(brush_,p);strokeLayer_=&target;
+    auto& target=layer();target.beginStroke(brush_,p,selection_);strokeLayer_=&target;
     return true;
 }
 void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
@@ -250,8 +270,16 @@ void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> sam
 }
 void EditorSession::endStroke(){
     if(pendingShape_){
-        auto points=shapePreview();
-        layer().paint({pendingShape_->brush,std::move(points)});pendingShape_.reset();markDirty();
+        if(paintTool_==PaintTool::SelectRectangle){
+            auto a=pendingShape_->start,b=pendingShape_->end;int size=engine_.canvasSize();
+            Rect area{static_cast<int>(std::floor(std::min(a.x,b.x))),static_cast<int>(std::floor(std::min(a.y,b.y))),
+                      static_cast<int>(std::ceil(std::max(a.x,b.x))),static_cast<int>(std::ceil(std::max(a.y,b.y)))};
+            selection_=combineSelection(selection_,rectangleSelection(size,size,area),selectionMode_);
+            pendingShape_.reset();
+        }else{
+            auto points=shapePreview();
+            layer().paint({pendingShape_->brush,std::move(points),{},pendingShape_->selection});pendingShape_.reset();markDirty();
+        }
     }else if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
 }
 void EditorSession::cancelStroke(){
@@ -369,5 +397,5 @@ Image EditorSession::eyeThumbnail(EyeSide side,int style,int size)const{
 }
 void EditorSession::setLayerOpacity(float value){cancelStroke();layer().setOpacity(value);markDirty();}
 void EditorSession::save(const std::filesystem::path& path){endStroke();engine_.saveProject(path);dirty_=false;}
-ProjectLoadReport EditorSession::open(const std::filesystem::path& path){cancelStroke();auto report=engine_.loadProject(path);dirty_=false;return report;}
+ProjectLoadReport EditorSession::open(const std::filesystem::path& path){cancelStroke();auto report=engine_.loadProject(path);selection_.reset();dirty_=false;return report;}
 }

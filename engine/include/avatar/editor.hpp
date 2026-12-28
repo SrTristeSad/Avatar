@@ -26,7 +26,7 @@ enum class EyeSide { Left, Right };
 const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
-enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill };
+enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand };
 // Geometric tools produce ordinary editable strokes in native pixel coordinates.
 std::vector<Point> shapePath(PaintTool tool,Point start,Point end);
 
@@ -69,6 +69,13 @@ public:
     FillOptions& fillOptions()noexcept{return fillOptions_;}
     const FillOptions& fillOptions()const noexcept{return fillOptions_;}
     bool fillAt(Rect viewport,int x,int y);
+    const SelectionPtr& selection()const noexcept{return selection_;}
+    SelectionMode selectionMode()const noexcept{return selectionMode_;}
+    void setSelectionMode(SelectionMode mode);
+    bool wandAt(Rect viewport,int x,int y);
+    void selectAll();
+    void clearSelection();
+    void invertCurrentSelection();
     // Reject down events outside the artwork, clamp captured motion to it.
     bool beginStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,int x,int y,float pressure=1);
@@ -121,7 +128,9 @@ private:
     std::optional<Brush> imageBrush_,imageDefault_;
     PaintTool paintTool_{PaintTool::Freehand};
     FillOptions fillOptions_;
-    struct PendingShape { Brush brush;Point start,end; };
+    SelectionMode selectionMode_{SelectionMode::Replace};
+    SelectionPtr selection_;
+    struct PendingShape { Brush brush;Point start,end;SelectionPtr selection; };
     std::optional<PendingShape> pendingShape_;
     Layer* strokeLayer_{};
     bool dirty_{false};

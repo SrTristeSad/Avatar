@@ -153,7 +153,10 @@ void EditorSession::setLayerBlend(Blend value){
     cancelStroke();layer().setBlend(value);markDirty();
 }
 Image EditorSession::assetThumbnail(int ordinal,int size){
-    const auto& asset=engine_.catalog().at(engine_.mode(),category_,ordinal);
+    return assetThumbnail(category_,ordinal,size);
+}
+Image EditorSession::assetThumbnail(Category category,int ordinal,int size){
+    const auto& asset=engine_.catalog().at(engine_.mode(),category,ordinal);
     auto it=std::find_if(thumbnails_.begin(),thumbnails_.end(),[&](const Thumb& entry){return entry.path==asset.path&&entry.size==size;});
     if(it!=thumbnails_.end()){it->used=++thumbnailClock_;return it->image;}
     auto image=makeThumbnail(loadPng(asset.path),size);
@@ -163,6 +166,60 @@ Image EditorSession::assetThumbnail(int ordinal,int size){
     }
     thumbnails_.push_back({asset.path,size,image,++thumbnailClock_});
     return image;
+}
+const std::array<int,38>& eyeStyleIds() noexcept{
+    static constexpr auto ids=[]{
+        std::array<int,38> result{};std::size_t index=0;
+        for(int i=0;i<=38;++i)if(i!=7)result[index++]=i;
+        return result;
+    }();
+    return ids;
+}
+void EditorSession::selectEyeShape(int ordinal){
+    cancelStroke();engine_.select(Category::Eyes,ordinal);markDirty();
+}
+int EditorSession::eyeStyle(EyeSide side)const noexcept{
+    const auto& e=engine_.state().eyes;return side==EyeSide::Right?e.rightStyle:e.style;
+}
+Pixel EditorSession::eyeColor(EyeSide side)const noexcept{
+    const auto& p=engine_.state().palette;return side==EyeSide::Right?p.irisRight:p.iris;
+}
+void EditorSession::setEyeStyle(EyeSide side,int style){
+    if(style<0||style>38)throw std::out_of_range("invalid iris model");
+    cancelStroke();
+    auto& e=engine_.eyes();
+    if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}else e.style=style;
+    // Shapes 1–3 have one or both eyes closed. Model 4 has both open.
+    int shape=engine_.selected(Category::Eyes);
+    bool closed=shape==1||(side==EyeSide::Left&&shape==2)||(side==EyeSide::Right&&shape==3);
+    if(closed&&engine_.catalog().list(engine_.mode(),Category::Eyes).size()>=4)
+        engine_.select(Category::Eyes,4);
+    markDirty();
+}
+void EditorSession::setEyeColor(EyeSide side,Pixel value){
+    cancelStroke();
+    auto& p=engine_.palette();
+    if(side==EyeSide::Right){p.irisRight=value;engine_.eyes().heterochromia=true;}else p.iris=value;
+    markDirty();
+}
+void EditorSession::setHeterochromia(bool enabled){cancelStroke();engine_.eyes().heterochromia=enabled;markDirty();}
+void EditorSession::setEyePupil(float value){
+    if(!std::isfinite(value)||value<.15f||value>.85f)throw std::invalid_argument("invalid pupil size");
+    cancelStroke();engine_.eyes().pupil=value;markDirty();
+}
+void EditorSession::setEyeShine(float value){
+    if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("invalid iris shine");
+    cancelStroke();engine_.eyes().shine=value;markDirty();
+}
+void EditorSession::resetEyes(){
+    cancelStroke();engine_.eyes()=EyeSettings{};
+    auto& p=engine_.palette();p.iris=Palette{}.iris;p.irisRight=Palette{}.irisRight;
+    markDirty();
+}
+Image EditorSession::eyeThumbnail(EyeSide side,int style,int size)const{
+    if(size<16||size>192||style<0||style>38)throw std::invalid_argument("invalid iris thumbnail");
+    const auto& e=engine_.state().eyes;
+    return irisPreview(eyeColor(side),style,e.pupil,e.shine,size);
 }
 void EditorSession::setLayerOpacity(float value){cancelStroke();layer().setOpacity(value);markDirty();}
 void EditorSession::save(const std::filesystem::path& path){endStroke();engine_.saveProject(path);dirty_=false;}

@@ -1,5 +1,6 @@
 #include "avatar/editor.hpp"
 #include "avatar/png.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -19,6 +20,8 @@ int main(){
         auto dir=t.path/"assets"/modeDirectory(m)/categoryDirectory(c);fs::create_directories(dir);
         savePng(dir/"01.png",Image(size,size,c==Category::Outfit?Pixel{255,255,0,255}:c==Category::Eyes?Pixel{0,255,255,255}:Pixel{255,255,255,255}));
     }
+    for(auto m:{Mode::Portrait,Mode::WholeBody})for(int i=2;i<=5;++i)
+        savePng(t.path/"assets"/modeDirectory(m)/categoryDirectory(Category::Eyes)/("0"+std::to_string(i)+".png"),Image(size,size,{0,255,255,255}));
     CanvasViewport camera;camera.setArea(900,600);
     auto initial=camera.artwork();CHECK(initial.width()==564&&camera.zoom()==1);
     int anchorX=initial.x0+141,anchorY=initial.y0+282;
@@ -44,7 +47,26 @@ int main(){
     e.setCategory(Category::Eyes);CHECK(!e.canPaint()&&e.colorCount()==2);
     e.setColor(1,{90,70,230,255});CHECK(e.engine().state().eyes.heterochromia);
     CHECK(!e.beginStroke({0,0,100,100},50,50));
-    e.setCategory(Category::Outfit);e.usePreset("ink");e.brush().size=8;
+    e.setCategory(Category::Outfit);
+    const auto& ids=eyeStyleIds();CHECK(ids.size()==38&&ids.front()==0&&ids.back()==38);
+    CHECK(std::find(ids.begin(),ids.end(),7)==ids.end());
+    e.selectEyeShape(1);e.setEyeStyle(EyeSide::Left,15);
+    CHECK(e.category()==Category::Outfit&&e.engine().selected(Category::Eyes)==4);
+    e.setEyeStyle(EyeSide::Right,38);e.setEyeColor(EyeSide::Right,{23,150,90,255});
+    CHECK(e.eyeStyle(EyeSide::Left)==15&&e.eyeStyle(EyeSide::Right)==38&&e.engine().state().eyes.heterochromia);
+    e.setHeterochromia(false);CHECK(!e.engine().state().eyes.heterochromia&&e.eyeStyle(EyeSide::Right)==38);
+    e.setHeterochromia(true);CHECK(e.eyeColor(EyeSide::Right)==(Pixel{23,150,90,255}));
+    e.setEyePupil(.65f);e.setEyeShine(.2f);
+    auto iris=e.eyeThumbnail(EyeSide::Right,38);
+    CHECK(iris.width()==64&&iris.at(0,0).a==0&&iris.at(32,32).a==255);
+    CHECK(e.eyeThumbnail(EyeSide::Left,15).pixels()!=iris.pixels());
+    CHECK(e.assetThumbnail(Category::Eyes,4,64).width()==64&&e.category()==Category::Outfit);
+    bool rejected=false;try{e.setEyeStyle(EyeSide::Left,39);}catch(const std::out_of_range&){rejected=true;}CHECK(rejected);
+    rejected=false;try{e.setEyePupil(.9f);}catch(const std::invalid_argument&){rejected=true;}CHECK(rejected);
+    auto outfit=e.color(0);e.resetEyes();CHECK(e.engine().state().eyes==EyeSettings{}&&e.color(0)==outfit);
+    CHECK(e.engine().selected(Category::Eyes)==4&&e.eyeColor(EyeSide::Right)==Palette{}.irisRight);
+    e.setEyeStyle(EyeSide::Right,28);e.setEyePupil(.75f);e.setEyeShine(.4f);
+    e.usePreset("ink");e.brush().size=8;
     Rect view{20,30,276,286};CHECK(!e.beginStroke(view,19,50));
     CHECK(e.beginStroke(view,148,158,.7f));e.appendStroke(view,999,-10,1);e.endStroke();
     auto* piece=e.engine().editedPiece(Category::Outfit);CHECK(piece!=nullptr);
@@ -60,7 +82,8 @@ int main(){
     auto path=t.path/"project.avatar";e.save(path);CHECK(!e.dirty());
     auto saved=e.engine().render();e.setMode(Mode::WholeBody);CHECK(e.dirty());
     e.open(path);CHECK(!e.dirty()&&e.engine().mode()==Mode::Portrait&&e.engine().render().pixels()==saved.pixels());
+    CHECK(e.eyeStyle(EyeSide::Right)==28&&e.engine().state().eyes.heterochromia&&e.engine().state().eyes.pupil==.75f);
     CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add);e.select(0);CHECK(!e.canPaint());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
-    std::cout<<"Native editor controller: zoom, thumbnails, palette, viewport mapping, strokes, files and modes passed\n";
+    std::cout<<"Native editor controller: eyes, zoom, thumbnails, palette, viewport mapping, strokes, files and modes passed\n";
 }

@@ -22,6 +22,9 @@ Image makeThumbnail(const Image& image,int size);
 
 // Platform-independent controller shared by native frontends. The window
 // supplies viewport coordinates; project strokes always use native pixels.
+enum class EyeSide { Left, Right };
+const std::array<int,38>& eyeStyleIds() noexcept;
+
 class EditorSession {
 public:
     explicit EditorSession(const std::filesystem::path& root,int size=2000);
@@ -56,6 +59,17 @@ public:
     Blend layerBlend()const;
     void setLayerBlend(Blend blend);
     Image assetThumbnail(int ordinal,int size=80);
+    Image assetThumbnail(Category category,int ordinal,int size=80);
+    void selectEyeShape(int ordinal);
+    int eyeStyle(EyeSide side)const noexcept;
+    Pixel eyeColor(EyeSide side)const noexcept;
+    void setEyeStyle(EyeSide side,int style);
+    void setEyeColor(EyeSide side,Pixel color);
+    void setHeterochromia(bool enabled);
+    void setEyePupil(float value);
+    void setEyeShine(float value);
+    void resetEyes();
+    Image eyeThumbnail(EyeSide side,int style,int size=64)const;
     std::size_t thumbnailCacheEntries()const noexcept{return thumbnails_.size();}
     bool dirty()const noexcept{return dirty_;}
     void markDirty()noexcept{dirty_=true;}

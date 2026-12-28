@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,12 +22,17 @@ using namespace avatar;
 constexpr int panelWidth=332,toolbarHeight=52,statusHeight=30;
 constexpr COLORREF background=RGB(29,32,36),panel=RGB(40,44,49),foreground=RGB(230,233,237);
 constexpr wchar_t windowClass[]=L"AvatarStudioNativeMain",canvasClass[]=L"AvatarStudioNativeCanvas";
-enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,TabPaint,
+enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,TabPaint,TabEyes,
     CategoryBox,AssetBox,Color1,Color2,Color3,Random,RandomColor,Raw,EffectsEnabled,
-    Strength,Cel,Gloss,Cast,Angle,Volume,Blush,TextureStyle,TextureAmount,IrisStyle,
+    Strength,Cel,Gloss,Cast,Angle,Volume,Blush,TextureStyle,TextureAmount,
     PaintTarget,ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,LayerOpacity,Undo,Redo,Stamp,Quality,
     ResetView,GalleryPrev,GalleryNext,GalleryPage,Gallery0,Gallery1,Gallery2,Gallery3,Gallery4,Gallery5,
-    IrisThumb,BrushSoftness,BrushRotation,LayerBlend,Pressure};
+    BrushSoftness,BrushRotation,LayerBlend,Pressure,
+    EyeShapeBox,EyeSideBox,EyeHetero,EyeColor,EyePupil,EyeShine,EyeReset,
+    Shape0,Shape1,Shape2,Shape3,Shape4,
+    IrisPrev,IrisNext,IrisPage,Iris0,Iris1,Iris2,Iris3,Iris4,Iris5,Iris6,Iris7,
+    EffectGroup,Elevation,Warmth,ShadowColor,BlushColor,Spread,Freckles,FreckleOpacity,FreckleSize,FreckleSeed,
+    TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -86,7 +92,10 @@ struct App{
     CanvasViewport view;
     bool panning{},panWithLeft{};int panX{},panY{};UINT32 activePen{};
     int galleryPage{};std::array<std::optional<Image>,6> thumbs;
-    std::optional<Image> irisThumb;
+    int irisPage{},effectGroup{};
+    EyeSide eyeSide{EyeSide::Left};
+    std::array<std::optional<Image>,5> shapeThumbs;
+    std::array<std::optional<Image>,8> irisThumbs;
     std::filesystem::path root,project;
     explicit App(HINSTANCE h,std::filesystem::path initial):instance(h),root(std::move(initial)){
         session=std::make_unique<EditorSession>(root);
@@ -128,7 +137,7 @@ struct App{
         button(Background,-1,574,11,102,L"Fundo",BS_AUTOCHECKBOX);
         combo(Quality,-1,686,12,125);for(auto t:{L"Prévia 500",L"Prévia 1000",L"Resolução real"})item(Quality,t);choose(Quality,0);
         button(ResetView,-1,818,11,100,L"Enquadrar");
-        button(TabParts,-2,12,5,96,L"Peças");button(TabEffects,-2,114,5,96,L"Efeitos");button(TabPaint,-2,216,5,104,L"Pintura");
+        button(TabParts,-2,12,5,72,L"Peças");button(TabEyes,-2,88,5,72,L"Olhos");button(TabEffects,-2,164,5,72,L"Efeitos");button(TabPaint,-2,240,5,80,L"Pintura");
         label(0,12,48,300,L"Categoria");combo(CategoryBox,0,12,69,308);for(auto t:categoryNames)item(CategoryBox,t);
         label(0,12,106,300,L"Peça do catálogo");combo(AssetBox,0,12,127,308);
         for(int i=0;i<6;++i)add(Gallery0+i,0,12+(i%3)*104,160+(i/3)*73,100,69,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
@@ -138,16 +147,43 @@ struct App{
         button(Random,0,12,442,150,L"Sortear avatar");button(RandomColor,0,170,442,150,L"Sortear cores");
         button(Raw,0,12,478,308,L"Arte original",BS_AUTOCHECKBOX);
         button(EffectsEnabled,0,12,510,308,L"Aplicar efeitos e pintura",BS_AUTOCHECKBOX);
-        slider(Strength,1,48,L"Sombra",100);slider(Cel,1,93,L"Sombra marcada",100);
-        slider(Gloss,1,138,L"Luz de recorte",100);slider(Cast,1,183,L"Sombra projetada",100);
-        slider(Angle,1,228,L"Ângulo da luz",360);slider(Volume,1,273,L"Largura / volume",100);
-        slider(Blush,1,318,L"Rubor",100);
-        label(1,12,366,300,L"Textura da peça");combo(TextureStyle,1,12,386,308);
+        combo(EffectGroup,1,12,48,308);
+        for(auto t:{L"Luz e sombra",L"Pele",L"Textura e acabamento",L"Contornos"})item(EffectGroup,t);
+        choose(EffectGroup,0);
+        slider(Strength,10,85,L"Sombra",100);slider(Cel,10,130,L"Sombra marcada",100);
+        slider(Gloss,10,175,L"Luz de recorte",100);slider(Cast,10,220,L"Sombra projetada",100);
+        slider(Angle,10,265,L"Ângulo da luz",360);slider(Volume,10,310,L"Largura / volume",100);
+        slider(Elevation,10,355,L"Elevação da luz",70);slider(Warmth,10,400,L"Temperatura (fria / quente)",200);
+        button(ShadowColor,10,12,450,308,L"Cor da sombra");
+        slider(Blush,11,85,L"Rubor",100);slider(Spread,11,130,L"Área do rubor",130);
+        button(BlushColor,11,12,178,308,L"Cor do rubor");
+        slider(Freckles,11,215,L"Quantidade de sardas",100);slider(FreckleOpacity,11,260,L"Opacidade das sardas",100);
+        slider(FreckleSize,11,305,L"Tamanho das sardas",375);
+        button(FreckleSeed,11,12,354,308,L"Variar posição das sardas");
+        add(TextureTarget,12,12,85,308,19,L"STATIC",L"Peça",SS_LEFT);
+        combo(EffectTargetBox,12,12,106,308);for(auto t:categoryNames)item(EffectTargetBox,t);
+        combo(TextureStyle,12,12,142,308);
         for(auto t:{L"Nenhuma",L"Trama 1",L"Trama 2",L"Trama 3",L"Trama 4",L"Trama 5",L"Trama 6"})item(TextureStyle,t);
-        slider(TextureAmount,1,421,L"Intensidade da textura",100);
-        label(1,12,472,300,L"Modelo de íris");combo(IrisStyle,1,12,493,224);
-        add(IrisThumb,1,245,476,75,62,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
-        for(int i=0;i<=38;++i){auto name=L"Íris "+std::to_wstring(i);item(IrisStyle,name.c_str());}
+        slider(TextureAmount,12,180,L"Intensidade da textura",100);slider(TextureScale,12,225,L"Escala da textura",230);
+        slider(FinishShadow,12,270,L"Sombra da peça",100);slider(FinishRim,12,315,L"Luz de recorte da peça",100);
+        slider(FinishLine,12,360,L"Contorno da peça",100);
+        label(13,12,85,308,L"Modo do contorno");combo(LineMode,13,12,106,308);
+        for(auto t:{L"Original",L"Cor personalizada",L"Cor do material"})item(LineMode,t);
+        slider(LineTolerance,13,145,L"Tolerância",22);
+        button(LineColor,13,12,193,308,L"Cor do contorno");
+        button(LineEyes,13,12,230,308,L"Aplicar aos olhos",BS_AUTOCHECKBOX);
+        button(LineMouth,13,12,266,308,L"Aplicar à boca",BS_AUTOCHECKBOX);
+        label(3,12,48,308,L"Formato dos olhos");combo(EyeShapeBox,3,12,69,308);
+        for(int i=0;i<5;++i)add(Shape0+i,3,12+i*62,103,58,61,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
+        combo(EyeSideBox,3,12,173,144);item(EyeSideBox,L"Olho esquerdo");item(EyeSideBox,L"Olho direito");
+        button(EyeHetero,3,164,169,156,L"Heterocromia",BS_AUTOCHECKBOX);
+        button(EyeColor,3,12,205,308,L"Cor da íris");
+        for(int i=0;i<8;++i)add(Iris0+i,3,12+(i%4)*78,241+(i/4)*65,74,61,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
+        button(IrisPrev,3,12,374,72,L"Anterior");add(IrisPage,3,88,381,150,19,L"STATIC",L"",SS_CENTER);
+        button(IrisNext,3,248,374,72,L"Próxima");
+        slider(EyePupil,3,407,L"Tamanho da pupila (ambos)",70);
+        slider(EyeShine,3,452,L"Brilho (ambos)",100);
+        button(EyeReset,3,12,500,308,L"Restaurar ajustes da íris");
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Camada",SS_LEFT);combo(ChannelBox,2,12,69,308);
         for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
         label(2,12,105,300,L"Pincel");combo(PresetBox,2,12,126,308);
@@ -173,7 +209,7 @@ struct App{
             int x=a.group==-1?a.x:panelX+a.x;
             int y=a.group==-1?a.y:toolbarHeight+a.y;
             MoveWindow(a.hwnd,x,y,a.w,a.h,TRUE);
-            ShowWindow(a.hwnd,a.group<0||a.group==tab?SW_SHOW:SW_HIDE);
+            ShowWindow(a.hwnd,a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)?SW_SHOW:SW_HIDE);
         }
         InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
     }
@@ -195,27 +231,67 @@ struct App{
         EnableWindow(control(GalleryPrev),galleryPage>0);EnableWindow(control(GalleryNext),galleryPage+1<pages);
     }
     void refreshIris(){
-        if(tab!=1)return;
-        const auto& state=session->engine().state();
-        irisThumb=irisPreview(state.palette.iris,state.eyes.style,state.eyes.pupil,state.eyes.shine,64);
-        InvalidateRect(control(IrisThumb),nullptr,TRUE);
+        if(tab!=3)return;
+        const auto& ids=eyeStyleIds();
+        const int pages=static_cast<int>((ids.size()+7)/8);
+        irisPage=std::clamp(irisPage,0,pages-1);
+        for(int i=0;i<8;++i){
+            const auto index=static_cast<std::size_t>(irisPage*8+i);
+            irisThumbs[i].reset();
+            if(index<ids.size())irisThumbs[i]=session->eyeThumbnail(eyeSide,ids[index],64);
+            EnableWindow(control(Iris0+i),index<ids.size());InvalidateRect(control(Iris0+i),nullptr,TRUE);
+        }
+        setText(IrisPage,std::to_wstring(irisPage+1)+L" / "+std::to_wstring(pages));
+        EnableWindow(control(IrisPrev),irisPage>0);EnableWindow(control(IrisNext),irisPage+1<pages);
+    }
+    void refreshEyes(){
+        if(tab!=3)return;
+        auto& e=session->engine();
+        const auto& list=e.catalog().list(e.mode(),Category::Eyes);
+        SendMessageW(control(EyeShapeBox),CB_RESETCONTENT,0,0);item(EyeShapeBox,L"Sem peça");
+        for(const auto& a:list)item(EyeShapeBox,a.filename.c_str());
+        choose(EyeShapeBox,e.selected(Category::Eyes));
+        for(int i=0;i<5;++i){
+            shapeThumbs[i].reset();
+            bool available=static_cast<std::size_t>(i)<list.size();
+            if(available)try{shapeThumbs[i]=session->assetThumbnail(Category::Eyes,i+1,64);}catch(const std::exception&){}
+            EnableWindow(control(Shape0+i),available);InvalidateRect(control(Shape0+i),nullptr,TRUE);
+        }
+        const auto& eyes=e.state().eyes;
+        choose(EyeSideBox,eyeSide==EyeSide::Right?1:0);check(EyeHetero,eyes.heterochromia);
+        setText(EyeColor,L"Cor da íris   "+hex(session->eyeColor(eyeSide)));
+        slide(EyePupil,static_cast<int>(std::lround(eyes.pupil*100))-15);
+        slide(EyeShine,static_cast<int>(std::lround(eyes.shine*100)));
+        const auto& ids=eyeStyleIds();
+        auto it=std::find(ids.begin(),ids.end(),session->eyeStyle(eyeSide));
+        irisPage=it==ids.end()?0:static_cast<int>(it-ids.begin())/8;
+        refreshIris();
     }
     bool drawGallery(const DRAWITEMSTRUCT& draw){
-        if(draw.CtlID!=IrisThumb&&(draw.CtlID<Gallery0||draw.CtlID>Gallery5))return false;
+        int id=static_cast<int>(draw.CtlID),ordinal=0;
+        const std::optional<Image>* thumbnail=nullptr;
+        bool active=false;
+        if(id>=Gallery0&&id<=Gallery5){
+            int index=id-Gallery0;thumbnail=&thumbs[index];ordinal=galleryPage*6+index+1;
+            active=session->engine().selected(session->category())==ordinal;
+        }else if(id>=Shape0&&id<=Shape4){
+            int index=id-Shape0;thumbnail=&shapeThumbs[index];ordinal=index+1;
+            active=session->engine().selected(Category::Eyes)==ordinal;
+        }else if(id>=Iris0&&id<=Iris7){
+            int index=id-Iris0;thumbnail=&irisThumbs[index];
+            auto pos=static_cast<std::size_t>(irisPage*8+index);const auto& ids=eyeStyleIds();
+            if(pos<ids.size()){ordinal=ids[pos];active=session->eyeStyle(eyeSide)==ordinal;}
+        }else return false;
         RECT r=draw.rcItem;FillRect(draw.hDC,&r,panelBrush);
-        bool isIris=draw.CtlID==IrisThumb;
-        int index=isIris?0:static_cast<int>(draw.CtlID)-Gallery0;
-        const auto& image=isIris?irisThumb:thumbs[index];
-        const bool active=!isIris&&session->engine().selected(session->category())==galleryPage*6+index+1;
         HBRUSH border=CreateSolidBrush(active?RGB(102,174,225):RGB(79,86,94));
         FrameRect(draw.hDC,&r,border);DeleteObject(border);
-        if(image){
-            int side=std::min(r.right-r.left-8,r.bottom-r.top-(isIris?8:17));
+        if(*thumbnail){
+            int side=std::min(r.right-r.left-8,r.bottom-r.top-17);
             RECT dest{(r.left+r.right-side)/2,r.top+3,(r.left+r.right+side)/2,r.top+3+side};
-            drawImage(draw.hDC,*image,dest);
+            drawImage(draw.hDC,**thumbnail,dest);
         }
-        if(!isIris&&IsWindowEnabled(draw.hwndItem)){
-            auto label=std::to_wstring(galleryPage*6+index+1);RECT line{r.left+2,r.bottom-15,r.right-2,r.bottom-1};
+        if(IsWindowEnabled(draw.hwndItem)){
+            auto label=std::to_wstring(ordinal);RECT line{r.left+2,r.bottom-15,r.right-2,r.bottom-1};
             int state=SaveDC(draw.hDC);
             SetBkMode(draw.hDC,TRANSPARENT);SetTextColor(draw.hDC,foreground);SelectObject(draw.hDC,font);
             DrawTextW(draw.hDC,label.c_str(),-1,&line,DT_CENTER|DT_SINGLELINE);
@@ -247,9 +323,26 @@ struct App{
         const auto& f=e.state().effects;
         slide(Strength,int(f.strength*100));slide(Cel,int(f.cel*100));slide(Gloss,int(f.gloss*100));slide(Cast,int(f.castStrength*100));
         slide(Angle,int(std::fmod(f.angle+360.f,360.f)));slide(Volume,int(f.volume*100));slide(Blush,int(f.blush*100));
-        bool has=e.selected(session->category())>0;EnableWindow(control(TextureStyle),has);EnableWindow(control(TextureAmount),has);
-        if(has){auto& finish=e.finish(session->category());choose(TextureStyle,finish.textureStyle);slide(TextureAmount,int(finish.textureAmount*100));}
-        choose(IrisStyle,e.state().eyes.style);refreshIris();choose(ChannelBox,static_cast<int>(session->channel()));
+        slide(Elevation,int(std::lround(f.elevation))-15);slide(Warmth,int(std::lround(f.warmth*100))+100);
+        slide(Spread,int(std::lround(f.spread*1000))-20);slide(Freckles,f.freckles);
+        slide(FreckleOpacity,int(std::lround(f.freckleOpacity*100)));slide(FreckleSize,int(std::lround(f.freckleSize*100))-25);
+        choose(LineMode,f.lineMode);slide(LineTolerance,int(std::lround(f.lineTolerance*100))-2);
+        check(LineEyes,f.lineEyes);check(LineMouth,f.lineMouth);
+        const auto& palette=e.state().palette;
+        setText(ShadowColor,L"Cor da sombra   "+hex(palette.shadowColor));
+        setText(BlushColor,L"Cor do rubor   "+hex(palette.blushColor));
+        setText(LineColor,L"Cor do contorno   "+hex(palette.lineColor));
+        bool has=e.selected(session->category())>0;
+        setText(TextureTarget,has?L"Peça selecionada":L"Categoria sem peça selecionada");
+        choose(EffectTargetBox,static_cast<int>(session->category())-1);
+        for(int id:{TextureStyle,TextureAmount,TextureScale,FinishShadow,FinishRim,FinishLine})EnableWindow(control(id),has);
+        if(has){
+            const auto& finish=e.finish(session->category());
+            choose(TextureStyle,finish.textureStyle);slide(TextureAmount,int(finish.textureAmount*100));
+            slide(TextureScale,int(std::lround(finish.textureScale*100))-70);
+            slide(FinishShadow,int(finish.shadow*100));slide(FinishRim,int(finish.rim*100));slide(FinishLine,int(finish.line*100));
+        }
+        refreshEyes();choose(ChannelBox,static_cast<int>(session->channel()));
         setText(BrushColor,L"Cor do pincel   "+hex(session->brush().color));slide(BrushSize,int(session->brush().size));slide(BrushFlow,int(session->brush().flow*100));
         choose(PresetBox,activePreset);
         SendMessageW(control(BrushSize),TBM_SETRANGEMAX,TRUE,
@@ -307,7 +400,7 @@ struct App{
             int n=selected(id);if(n<0)return;
             switch(id){
                 case ModeBox:session->setMode(n?Mode::WholeBody:Mode::Portrait);sync();break;
-                case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
+                case EffectTargetBox:case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
                 case AssetBox:session->select(n+(session->category()==Category::Body?1:0));sync();break;
                 case Quality:previewSize=n==0?500:n==1?1000:e.canvasSize();break;
                 case ChannelBox:session->setChannel(static_cast<Channel>(n));sync();break;
@@ -320,7 +413,10 @@ struct App{
                     }
                     sync();break;
                 case TextureStyle:if(e.selected(session->category())){e.finish(session->category()).textureStyle=n;session->markDirty();}break;
-                case IrisStyle:e.eyes().style=n;session->markDirty();refreshIris();break;
+                case EffectGroup:effectGroup=n;layout();return;
+                case EyeShapeBox:session->selectEyeShape(n);sync();break;
+                case EyeSideBox:eyeSide=n?EyeSide::Right:EyeSide::Left;refreshEyes();return;
+                case LineMode:e.effects().lineMode=n;session->markDirty();break;
                 case LayerBlend:if(session->canPaint())session->setLayerBlend(static_cast<Blend>(n+1));break;
                 default:return;
             }
@@ -333,7 +429,24 @@ struct App{
             case GalleryNext:++galleryPage;refreshGallery();return;
             case Gallery0:case Gallery1:case Gallery2:case Gallery3:case Gallery4:case Gallery5:
                 session->select(galleryPage*6+id-Gallery0+1);sync();break;
-            case IrisThumb:e.eyes().style=(e.eyes().style+1)%39;session->markDirty();sync();break;
+            case IrisPrev:--irisPage;refreshIris();return;
+            case IrisNext:++irisPage;refreshIris();return;
+            case Shape0:case Shape1:case Shape2:case Shape3:case Shape4:
+                session->selectEyeShape(id-Shape0+1);sync();break;
+            case Iris0:case Iris1:case Iris2:case Iris3:case Iris4:case Iris5:case Iris6:case Iris7:{
+                auto index=static_cast<std::size_t>(irisPage*8+id-Iris0);
+                if(index<eyeStyleIds().size()){session->setEyeStyle(eyeSide,eyeStyleIds()[index]);sync();}break;
+            }
+            case EyeHetero:session->setHeterochromia(checked(id));refreshEyes();break;
+            case EyeReset:session->resetEyes();refreshEyes();break;
+            case EyeColor:{auto value=session->eyeColor(eyeSide);if(colorDialog(window,value)){session->setEyeColor(eyeSide,value);refreshEyes();}break;}
+            case FreckleSeed:{auto& seed=e.effects().seed;seed=seed==std::numeric_limits<int>::max()?0:seed+1;session->markDirty();break;}
+            case LineEyes:e.effects().lineEyes=checked(id);session->markDirty();break;
+            case LineMouth:e.effects().lineMouth=checked(id);session->markDirty();break;
+            case ShadowColor:case BlushColor:case LineColor:{
+                auto& p=e.palette();auto& value=id==ShadowColor?p.shadowColor:id==BlushColor?p.blushColor:p.lineColor;
+                if(colorDialog(window,value)){session->markDirty();sync();}break;
+            }
             case Pressure:session->brush().usePressure=checked(id);return;
             case Root:{
                 if(!discard())return;auto dir=chooseRoot(window);if(dir.empty())return;
@@ -347,7 +460,7 @@ struct App{
             }
             case Save:saveProject();return;
             case Export:{auto path=dialogFile(window,true,L"Imagem PNG (*.png)\0*.png\0\0",L"png");if(!path.empty()){session->endStroke();e.exportPng(path);}break;}
-            case TabParts:case TabEffects:case TabPaint:session->cancelStroke();tab=id-TabParts;layout();sync();break;
+            case TabParts:case TabEffects:case TabPaint:case TabEyes:session->cancelStroke();tab=id-TabParts;layout();sync();break;
             case Background:e.setBackground(checked(id));session->markDirty();break;
             case Raw:e.setRawPreview(checked(id));session->markDirty();break;
             case EffectsEnabled:e.setEffectsEnabled(checked(id));session->markDirty();break;
@@ -369,6 +482,19 @@ struct App{
             case Strength:f.strength=value;break;case Cel:f.cel=value;break;case Gloss:f.gloss=value;break;
             case Cast:f.castStrength=value;break;case Angle:f.angle=static_cast<float>(n);break;
             case Volume:f.volume=value;break;case Blush:f.blush=value;break;
+            case Elevation:f.elevation=static_cast<float>(n+15);break;
+            case Warmth:f.warmth=value-1;break;
+            case Spread:f.spread=(n+20)/1000.f;break;
+            case Freckles:f.freckles=n;break;
+            case FreckleOpacity:f.freckleOpacity=value;break;
+            case FreckleSize:f.freckleSize=(n+25)/100.f;break;
+            case LineTolerance:f.lineTolerance=(n+2)/100.f;break;
+            case EyePupil:session->setEyePupil((n+15)/100.f);refreshIris();break;
+            case EyeShine:session->setEyeShine(value);refreshIris();break;
+            case TextureScale:if(e.selected(session->category()))e.finish(session->category()).textureScale=(n+70)/100.f;break;
+            case FinishShadow:if(e.selected(session->category()))e.finish(session->category()).shadow=value;break;
+            case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
+            case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));return;
             case BrushFlow:session->brush().flow=value;return;

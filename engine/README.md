@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 13, 0.13.0)
+# Avatar Studio Native — núcleo C++ (etapa 14, 0.14.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -616,11 +616,27 @@ limite do zoom, realinhamento, transparência de miniaturas e persistência
 dos modos de mesclagem. A ativação física da pressão depende de teste
 com uma mesa digitalizadora e driver Windows Ink.
 
+## Olhos e efeitos avançados (etapa 14)
+
+- Aba Olhos independente: cinco miniaturas de formato (quando disponíveis no
+  acervo), lista completa de PNGs, galeria paginada de 38 estilos de íris,
+  cor de cada olho, heterocromia, pupila e brilho compartilhados.
+- O ID legado 7 é preservado na leitura dos projetos, mas não aparece na
+  galeria. Ao escolher uma íris em um olho fechado, o controlador seleciona
+  o formato aberto 4 se disponível. Alterar a íris direita habilita a
+  heterocromia; desabilitá-la não apaga o estilo e cor direita.
+- Restaurar ajustes da íris preserva formato, roupas e demais configurações.
+- Aba Efeitos dividida em luz e sombra, pele, textura/acabamento por peça
+  selecionada e contornos. Inclui elevação, temperatura da luz, cores da
+  sombra/rubor/contorno, sardas (incluindo variação de posição), escala de textura, intensidades individuais
+  do acabamento, tolerância e aplicação do contorno aos olhos e boca.
+- O controlador C++ testa miniaturas, validação dos intervalos, seleção de
+  formato, independência da peça ativa e persistência da heterocromia.
+
 ## Próximas migrações
 
-1. Completar o painel de olhos, galeria avançada e controles adicionais de efeitos.
-2. Refinar a interface e a resposta do desenho em alta resolução.
-3. Avaliar componentes adicionais do Krita e validar a interação no Windows
+1. Refinar a interface e a resposta do desenho em alta resolução.
+2. Avaliar componentes adicionais do Krita e validar a interação no Windows
    com o acervo real.
 
 Limitações: o raster integral só é materializado mediante a API raster();
@@ -629,4 +645,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 aguarda validação.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 13 passou no CI; a etapa 14 requer nova compilação e validação visual.

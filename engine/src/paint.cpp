@@ -72,21 +72,69 @@ Pixel clipped(Pixel dst, Pixel src, float coverage, Blend mode) {
     };
     return {mix(src.r,dst.r),mix(src.g,dst.g),mix(src.b,dst.b),dst.a};
 }
+float mappedPressure(const Brush& brush,float p){
+    if(!brush.usePressure)return 1;
+    switch(brush.pressureCurve){
+        case PressureCurve::Soft:return std::sqrt(p);
+        case PressureCurve::Firm:return p*p;
+        default:return p;
+    }
+}
+float pressureFactor(float p,float amount){return amount==1?p:1-amount*(1-p);}
+float tipExtent(const Brush& brush){return brush.tip==BrushTip::Square?1.414214f:1.f;}
+float textureCoverage(const Brush& brush,int x,int y){
+    // Canvas-anchored, deterministic grain: no random state or per-dab seams.
+    std::uint32_t h=static_cast<std::uint32_t>(x)*0x9e3779b9u
+                   ^static_cast<std::uint32_t>(y)*0x85ebca6bu^brush.textureSeed;
+    h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+    float noise=static_cast<float>(h&65535u)/65535.f;
+    float pattern=1;
+    switch(brush.texture){
+        case BrushTexture::Grain:pattern=.2f+.8f*noise;break;
+        case BrushTexture::Chalk:pattern=noise<.45f?0:noise;break;
+        case BrushTexture::Fabric:{
+            auto a=(static_cast<unsigned>(x)+brush.textureSeed)%4u;
+            auto b=(static_cast<unsigned>(y)+(brush.textureSeed>>8))%4u;
+            pattern=(a==0||b==0?.3f:.8f)*(.65f+.35f*noise);break;
+        }
+        default:break;
+    }
+    return 1-brush.textureAmount*(1-pattern);
+}
 void stamp(Image& target, const Brush& brush, Point p) {
-    const float pressure = brush.usePressure ? p.pressure : 1;
-    if (pressure <= 0 || brush.flow <= 0 || brush.color.a == 0) return;
-    const float radius = std::max(0.5f, brush.size * pressure * 0.5f);
+    const float pressure=mappedPressure(brush,p.pressure);
+    const float flow=pressureFactor(pressure,brush.flowPressure);
+    const float size=pressureFactor(pressure,brush.sizePressure);
+    if (flow <= 0 || size <= 0 || brush.flow <= 0 || brush.color.a == 0) return;
+    const float radius = std::max(0.5f, brush.size * size * 0.5f);
     const float inner = radius * (1 - brush.softness);
     const float edge = std::max(0.5f, radius - inner);
-    int x0 = std::max(0, static_cast<int>(std::floor(p.x-radius-1)));
-    int y0 = std::max(0, static_cast<int>(std::floor(p.y-radius-1)));
-    int x1 = std::min(target.width()-1, static_cast<int>(std::ceil(p.x+radius+1)));
-    int y1 = std::min(target.height()-1, static_cast<int>(std::ceil(p.y+radius+1)));
+    const float extent=(radius+.5f)*tipExtent(brush);
+    const bool circular=brush.tip==BrushTip::Round&&brush.aspect==1;
+    const bool textured=brush.texture!=BrushTexture::Solid&&brush.textureAmount>0;
+    const float angle=brush.rotation*.017453292519943295f;
+    const float cosA=std::cos(angle),sinA=std::sin(angle);
+    int x0 = std::max(0, static_cast<int>(std::floor(p.x-extent-1)));
+    int y0 = std::max(0, static_cast<int>(std::floor(p.y-extent-1)));
+    int x1 = std::min(target.width()-1, static_cast<int>(std::ceil(p.x+extent+1)));
+    int y1 = std::min(target.height()-1, static_cast<int>(std::ceil(p.y+extent+1)));
     for (int y=y0;y<=y1;++y) for (int x=x0;x<=x1;++x) {
-        float d = std::hypot(x+0.5f-p.x,y+0.5f-p.y);
+        const float dx=x+0.5f-p.x,dy=y+0.5f-p.y;
+        float d;
+        if(circular)d=std::hypot(dx,dy);
+        else{
+            const float u=std::abs(dx*cosA+dy*sinA),v=std::abs(-dx*sinA+dy*cosA)/brush.aspect;
+            switch(brush.tip){
+                case BrushTip::Square:d=std::max(u,v);break;
+                case BrushTip::Diamond:d=u+v;break;
+                default:d=std::hypot(u,v);break;
+            }
+        }
         float alpha = std::clamp((radius+0.5f-d)/edge,0.0f,1.0f)
-                    * brush.flow * pressure;
+                    * brush.flow * flow;
         if (alpha <= 0) continue;
+        if(textured)alpha*=textureCoverage(brush,x,y);
+        if(alpha<=0)continue;
         auto& pixel = target.at(x,y);
         if (brush.erase) {
             pixel.a = byte(f(pixel.a) * (1-alpha*f(brush.color.a)));
@@ -99,8 +147,8 @@ void stamp(Image& target, const Brush& brush, Point p) {
 void segment(Image& target,const Brush& brush,Point a,Point b) {
     float d=std::hypot(b.x-a.x,b.y-a.y);
     if(d==0&&a.pressure==b.pressure)return;
-    const float minPressure=brush.usePressure?std::max(.05f,std::min(a.pressure,b.pressure)):1;
-    int steps=std::max(1,static_cast<int>(std::ceil(d/std::max(.75f,brush.size*minPressure*.15f))));
+    const float minPressure=std::max(.05f,pressureFactor(mappedPressure(brush,std::min(a.pressure,b.pressure)),brush.sizePressure));
+    int steps=std::max(1,static_cast<int>(std::ceil(d/std::max(.75f,brush.size*minPressure*brush.spacing))));
     for(int n=1;n<=steps;++n){
         float t=static_cast<float>(n)/steps;
         stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t});
@@ -116,6 +164,17 @@ void validate(Stroke& s, const Image& target) {
     s.brush.size=std::clamp(s.brush.size,1.0f,500.0f);
     s.brush.softness=unit(s.brush.softness);
     s.brush.flow=unit(s.brush.flow);
+    auto& b=s.brush;
+    if(b.tip<BrushTip::Round||b.tip>BrushTip::Diamond||
+       b.texture<BrushTexture::Solid||b.texture>BrushTexture::Fabric||
+       b.pressureCurve<PressureCurve::Linear||b.pressureCurve>PressureCurve::Firm)
+        throw std::invalid_argument("invalid brush option");
+    if(!std::isfinite(b.rotation))throw std::invalid_argument("invalid brush rotation");
+    b.rotation=std::fmod(b.rotation,360.f);
+    b.aspect=std::max(.1f,unit(b.aspect));
+    b.spacing=std::max(.02f,unit(b.spacing));
+    b.sizePressure=unit(b.sizePressure);b.flowPressure=unit(b.flowPressure);
+    b.textureAmount=unit(b.textureAmount);
     for(auto& p:s.points) {
         if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>target.width()||p.y>target.height())
             throw std::invalid_argument("point outside canvas");
@@ -166,6 +225,35 @@ Pixel weavePixel(int x,int y,Pixel color,float spacing,float intensity){
 }
 } // namespace
 
+std::span<const BrushPreset> brushPresets() noexcept{
+    static const auto presets=[]{
+        std::array<BrushPreset,9> p{{
+            {"ink","Nanquin",{}},{"soft","Sombra suave",{}},
+            {"airbrush","Aerografo",{}},{"flat","Marcador plano",{}},
+            {"square","Quadrado",{}},{"diamond","Losango",{}},
+            {"chalk","Giz",{}},{"fabric","Tecido",{}},{"eraser","Borracha",{}}
+        }};
+        p[0].brush.size=6;p[0].brush.softness=.05f;p[0].brush.flowPressure=.15f;
+        p[1].brush.size=80;p[1].brush.softness=.8f;p[1].brush.flow=.2f;
+        p[2].brush.size=120;p[2].brush.softness=1;p[2].brush.flow=.08f;
+        p[2].brush.sizePressure=.25f;p[2].brush.pressureCurve=PressureCurve::Soft;
+        p[3].brush.size=30;p[3].brush.aspect=.25f;p[3].brush.rotation=35;p[3].brush.softness=.08f;
+        p[4].brush.tip=BrushTip::Square;p[4].brush.softness=.05f;
+        p[5].brush.tip=BrushTip::Diamond;p[5].brush.softness=.1f;
+        p[6].brush.texture=BrushTexture::Chalk;p[6].brush.textureAmount=.85f;p[6].brush.flow=.45f;
+        p[7].brush.texture=BrushTexture::Fabric;p[7].brush.textureAmount=.8f;p[7].brush.flow=.6f;
+        p[8].brush.erase=true;p[8].brush.size=40;
+        return p;
+    }();
+    return presets;
+}
+Brush makeBrushPreset(std::string_view id,Pixel color){
+    for(const auto& preset:brushPresets())if(preset.id==id){
+        Brush brush=preset.brush;brush.color=color;return brush;
+    }
+    throw std::invalid_argument("unknown brush preset");
+}
+
 Image::Image(int w,int h,Pixel fill):width_(w),height_(h),pixels_(count(w,h),fill){}
 Pixel& Image::at(int x,int y) {
     if(x<0||y<0||x>=width_||y>=height_) throw std::out_of_range("pixel outside image");
@@ -191,7 +279,7 @@ void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;
 void Layer::setBlend(Blend value) noexcept{if(blend_!=value){blend_=value;changed();}}
 void Layer::setVisible(bool value) noexcept{if(visible_!=value){visible_=value;changed();}}
 void Layer::include(const Brush& brush,Point p){
-    const float radius=std::max(.5f,brush.size*.5f)+2;
+    const float radius=(std::max(.5f,brush.size*.5f)+.5f)*tipExtent(brush)+2;
     Rect region{std::max(0,static_cast<int>(std::floor(p.x-radius))),std::max(0,static_cast<int>(std::floor(p.y-radius))),
                 std::min(raster_.width(),static_cast<int>(std::ceil(p.x+radius+1))),
                 std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};

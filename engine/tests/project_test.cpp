@@ -75,7 +75,11 @@ int main(){
     // Store an unselected painted piece and finish.
     engine.select(Category::Outfit,2);
     engine.finish(Category::Outfit).textureStyle=5;
-    engine.edit(Category::Outfit).layer(Channel::Drawing).paint({brush,{{70,70,1}}});
+    auto textured=makeBrushPreset("chalk",green);
+    textured.tip=BrushTip::Square;textured.rotation=30;textured.aspect=.75f;
+    textured.spacing=.23f;textured.sizePressure=.3f;textured.flowPressure=.7f;
+    textured.pressureCurve=PressureCurve::Soft;textured.textureSeed=3456789;
+    engine.edit(Category::Outfit).layer(Channel::Drawing).paint({textured,{{70,70,.7f}}});
     auto second=engine.render();
     engine.select(Category::Outfit,1);
     engine.switchMode(Mode::WholeBody);
@@ -107,6 +111,24 @@ int main(){
     restored.select(Category::Outfit,3);
     CHECK(restored.finish(Category::Outfit).textureStyle==5);
     CHECK(restored.render().pixels()==second.pixels());
+    CHECK(restored.edit(Category::Outfit).layer(Channel::Drawing).strokes().front().brush==textured);
+    // Recreate the v1 record layout; the original portrait uses only default brushes.
+    auto nativeV1=temp.path/"saved-v1.avatar";
+    {
+        std::ifstream input(project);std::ofstream output(nativeV1);
+        std::string line;
+        while(std::getline(input,line)){
+            if(line=="format=avatar-native-2")line="format=avatar-native-1";
+            if(line.find(".stroke.")!=std::string::npos){
+                auto comma=line.find('=');for(int i=0;i<6;++i)comma=line.find(',',comma+1);
+                line.erase(comma,line.find(';',comma)-comma);
+            }
+            output<<line<<'\n';
+        }
+    }
+    report=restored.loadProject(nativeV1);
+    CHECK(!report.legacy);restored.switchMode(Mode::Portrait);
+    CHECK(restored.render().pixels()==portrait.pixels());
     // Legacy manual strokes are keyed by ordinal and sorted numerically.
     auto legacy=temp.path/"legacy.txt";
     {

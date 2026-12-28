@@ -142,18 +142,32 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
 std::string strokeText(const Stroke& stroke){
     const auto& b=stroke.brush;
     std::string s=color(b.color)+","+value(b.size)+","+value(b.softness)+","+value(b.flow)+","+value(b.erase)+","+value(b.usePressure);
+    s+=","+value(static_cast<int>(b.tip))+","+value(b.aspect)+","+value(b.rotation)+","+value(b.spacing)
+       +","+value(static_cast<int>(b.pressureCurve))+","+value(b.sizePressure)+","+value(b.flowPressure)
+       +","+value(static_cast<int>(b.texture))+","+value(b.textureAmount)+","+value(b.textureSeed);
     for(auto p:stroke.points)s+=";"+value(p.x)+","+value(p.y)+","+value(p.pressure);
     return s;
 }
-Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale){
+Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,bool extended=false){
     auto parts=split(s,';');if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
     auto head=split(parts[0],',');Stroke stroke;auto& b=stroke.brush;
     if(legacy){
         if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
         b={legacyColor,number<float>(head[0])*scale,number<float>(head[1]),number<float>(head[2]),boolean(head[3]),false};
     }else{
-        if(head.size()!=6)throw std::runtime_error("invalid native stroke");
+        if(head.size()!=(extended?16u:6u))throw std::runtime_error("invalid native stroke");
         b={pixel(head[0]),number<float>(head[1]),number<float>(head[2]),number<float>(head[3]),boolean(head[4]),boolean(head[5])};
+        if(extended){
+            auto tip=number<int>(head[6]),curve=number<int>(head[10]),texture=number<int>(head[13]);
+            if(tip<0||tip>2||curve<0||curve>2||texture<0||texture>3)
+                throw std::runtime_error("invalid brush option");
+            b.tip=static_cast<BrushTip>(tip);b.aspect=number<float>(head[7]);
+            b.rotation=number<float>(head[8]);b.spacing=number<float>(head[9]);
+            b.pressureCurve=static_cast<PressureCurve>(curve);
+            b.sizePressure=number<float>(head[11]);b.flowPressure=number<float>(head[12]);
+            b.texture=static_cast<BrushTexture>(texture);b.textureAmount=number<float>(head[14]);
+            b.textureSeed=number<std::uint32_t>(head[15]);
+        }
     }
     for(std::size_t i=1;i<parts.size();++i){
         auto p=split(parts[i],',');if(p.size()!=(legacy?2u:3u))throw std::runtime_error("invalid stroke point");
@@ -168,7 +182,7 @@ void warn(ProjectLoadReport& report,std::string s){if(report.warnings.size()<100
 }
 void CharacterEngine::saveProject(const std::filesystem::path& destination)const{
     Records r;
-    r["format"]="avatar-native-1";r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
+    r["format"]="avatar-native-2";r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
     for(auto mode:{Mode::Portrait,Mode::WholeBody}){
         auto s=states_[mi(mode)];normalize(s);auto p=prefix(mode);
         fields(s,[&](const char* name,const auto& v){r[p+name]=value(v);});
@@ -204,7 +218,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.cacheBudget_=cacheBudget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&*format=="avatar-native-1"){
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2")){
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -250,7 +264,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
                 int expected=1;
-                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1));}
+                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,*format=="avatar-native-2"));}
             }
         }
     }else{

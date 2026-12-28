@@ -6,6 +6,8 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <span>
 #include <vector>
 
 namespace avatar {
@@ -44,6 +46,10 @@ enum class Channel { Drawing, Texture, Shadow, Light };
 
 struct Point { float x{}, y{}, pressure{1}; };
 
+enum class BrushTip { Round, Square, Diamond };
+enum class BrushTexture { Solid, Grain, Chalk, Fabric };
+enum class PressureCurve { Linear, Soft, Firm };
+
 struct Brush {
     Pixel color{0, 0, 0, 255};
     float size{32};          // Diameter in artwork pixels.
@@ -51,7 +57,21 @@ struct Brush {
     float flow{1};
     bool erase{false};
     bool usePressure{true};
+    BrushTip tip{BrushTip::Round};
+    float aspect{1};        // Minor/major axis ratio.
+    float rotation{0};      // Degrees clockwise in canvas coordinates.
+    float spacing{.15f};    // Fraction of pressure-adjusted diameter.
+    PressureCurve pressureCurve{PressureCurve::Linear};
+    float sizePressure{1}, flowPressure{1};
+    BrushTexture texture{BrushTexture::Solid};
+    float textureAmount{0};
+    std::uint32_t textureSeed{0};
+    bool operator==(const Brush&) const = default;
 };
+
+struct BrushPreset { std::string_view id, label; Brush brush; };
+std::span<const BrushPreset> brushPresets() noexcept;
+Brush makeBrushPreset(std::string_view id, Pixel color);
 
 struct Stroke { Brush brush; std::vector<Point> points; };
 

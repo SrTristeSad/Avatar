@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 5, 0.5.0)
+# Avatar Studio Native — núcleo C++ (etapa 6, 0.6.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -219,7 +219,7 @@ auto report = engine.loadProject("C:/Avatar/personagem.avatar");
 
 ### Formato nativo e migração
 
-O formato textual .avatar (avatar-native-1) guarda ambos os catálogos,
+O formato textual .avatar (avatar-native-2, com leitura de avatar-native-1) guarda ambos os catálogos,
 peças selecionadas pelo nome estável do arquivo, paletas, olhos, efeitos,
 ajustes de acabamento, texturas procedurais e camadas/traços editáveis,
 inclusive de peças não selecionadas. Não inclui imagens privadas. O arquivo
@@ -299,11 +299,45 @@ ou com o acervo privado. A renderização CPU de mudanças na paleta ainda pode
 ser lenta. O teste de cache verifica equivalência do resultado com/sem
 cache, recortes, invalidadores, efeitos, troca de catálogo e limite de memória.
 
+## Pincéis avançados (etapa 6)
+
+O motor CPU agora oferece pontas circulares, elípticas, quadradas e losangos,
+com proporção, rotação, suavidade de borda e espaçamento entre carimbos.
+A pressão da caneta tem curvas linear, suave e firme, com influência
+independente sobre tamanho e fluxo. A distribuição do grão é determinística
+e fixa às coordenadas da arte (não depende da ordem de renderização).
+Há texturas de grão, giz e tecido geradas por código, com intensidade e
+semente ajustáveis. A máscara de material continua protegendo os pixels
+fora da roupa e as regiões reservadas. O pincel mantém a compatibilidade
+visual dos parâmetros padrão e pode ser usado nas quatro camadas.
+
+brushPresets() fornece nove presets com IDs estáveis: ink, soft, airbrush,
+flat, square, diamond, chalk, fabric e eraser. Exemplo:
+
+```cpp
+auto brush = avatar::makeBrushPreset("fabric", {30,60,100,255});
+brush.textureSeed = 42;
+brush.size = 24;
+brush.textureAmount = .5f;
+auto& layer = engine.edit(avatar::Category::Outfit).layer(avatar::Channel::Drawing);
+layer.beginStroke(brush, {500,600,.4f});
+layer.appendPoint({560,645,.9f});
+layer.endStroke();
+```
+
+O formato avatar-native-2 guarda todos os novos parâmetros por traço.
+O leitor aceita avatar-native-1 e TXT Lua com os padrões anteriores.
+Versões 0.4/0.5 não leem arquivos de formato 2. Os presets são parâmetros
+editáveis, não imagens importadas; a importação de pontas PNG/ABR e o
+carregamento de presets do Krita ainda não estão disponíveis. O espaçamento
+é interpolado por segmento de entrada e depende da amostragem dos pontos.
+O rasterizador de pontas e grão é próprio, separado do código de composição
+adaptado do Krita 4.4.8.
+
 ## Próximas migrações
 
-1. Expandir pontas e presets do pincel e avaliar a integração seletiva
-   de componentes adicionais do Krita; investigar renderização acelerada
-   para atualizações contínuas de efeitos.
+1. Avaliar pontas PNG e componentes adicionais do Krita; melhorar memória
+   de pintura e investigar aceleração de atualizações contínuas de efeitos.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.

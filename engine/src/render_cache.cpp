@@ -1,6 +1,7 @@
 #include "avatar/character.hpp"
 #include "visual_math.hpp"
 #include "parallel_rows.hpp"
+#include "sampling.hpp"
 
 #include <algorithm>
 
@@ -73,7 +74,7 @@ void CharacterEngine::trimCache(){
     }
 }
 void CharacterEngine::setRenderWorkers(unsigned workers){detail::resolveRenderWorkers(workers);renderWorkers_=workers;}
-void CharacterEngine::setRenderCacheBudget(std::size_t bytes){cacheBudget_=bytes;trimCache();}
+void CharacterEngine::setRenderCacheBudget(std::size_t bytes){cacheBudget_=bytes;trimCache();trimMemory();}
 void CharacterEngine::clearRenderCache()noexcept{
     for(auto& entry:renderCache_)entry.reset();
     frameCache_.reset();
@@ -83,11 +84,63 @@ RenderStats CharacterEngine::renderStats()const noexcept{
     stats.cachedFrameBytes=frameCache_?frameCache_->image.pixels().size()*sizeof(Pixel):0;
     return stats;
 }
+MemoryStats CharacterEngine::memoryStats()const noexcept{
+    MemoryStats stats;stats.targetBytes=memoryTarget_;
+    stats.pieceCacheBytes=pieceCacheBytes();
+    stats.frameCacheBytes=frameCache_?frameCache_->image.pixels().size()*sizeof(Pixel):0;
+    for(const auto& [key,loaded]:loaded_){
+        const auto& piece=loaded.piece;
+        stats.sourceBytes+=piece.source().pixels().size()*sizeof(Pixel);
+        stats.maskBytes+=piece.editableMaskBytes();
+        for(const auto& [ch,layer]:piece.layers()){
+            stats.paintBytes+=layer.allocatedRasterBytes();
+            stats.historyCacheBytes+=layer.historyCacheBytes();
+        }
+    }
+    return stats;
+}
+void CharacterEngine::setMemoryTarget(std::size_t bytes){memoryTarget_=bytes;trimMemory();}
+void CharacterEngine::trimMemory(){
+    if(!memoryTarget_)return;
+    auto stats=memoryStats();
+    if(!stats.overTarget())return;
+    // Frame and material caches are reconstructible. Never invalidate a
+    // Piece reference or remove original art, painted tiles, or strokes.
+    if(frameCache_){frameCache_.reset();stats.frameCacheBytes=0;}
+    while(stats.overTarget()&&stats.pieceCacheBytes){
+        auto it=renderCache_.end();
+        for(auto p=renderCache_.begin();p!=renderCache_.end();++p)
+            if(*p&&(it==renderCache_.end()||(*p)->lastUsed<(*it)->lastUsed))it=p;
+        if(it==renderCache_.end())break;
+        stats.pieceCacheBytes-=bytes((*it)->material)+bytes((*it)->painted);
+        it->reset();++renderStats_.evictions;
+    }
+    // Drop undo acceleration first on pieces outside the current selection.
+    for(bool selectedPass:{false,true})for(auto& [key,loaded]:loaded_){
+        if(!stats.overTarget())return;
+        const bool current=key.mode==mode_&&selected(key.category)>0&&
+            catalog_.at(mode_,key.category,selected(key.category)).filename==key.filename;
+        if(current!=selectedPass)continue;
+        for(const auto& [ch,constLayer]:loaded.piece.layers()){
+            if(!stats.overTarget())return;
+            auto before=constLayer.historyCacheBytes();
+            auto excess=stats.estimatedBytes()-memoryTarget_;
+            auto& layer=loaded.piece.layer(ch);
+            layer.trimHistoryCacheTo(before>excess?before-excess:0);
+            stats.historyCacheBytes-=before-layer.historyCacheBytes();
+        }
+    }
+}
 void CharacterEngine::resetRenderStats()noexcept{renderStats_={};}
-Image CharacterEngine::render(){
+Image CharacterEngine::render(){return renderAtSize(size_);}
+Image CharacterEngine::renderPreview(int resolution){
+    if(resolution<1||resolution>size_)throw std::invalid_argument("preview size outside canvas");
+    return renderAtSize(resolution);
+}
+Image CharacterEngine::renderAtSize(int resolution){
     ++renderStats_.frames;
     FrameSignature signature;
-    signature.mode=mode_;signature.state=state();
+    signature.mode=mode_;signature.resolution=resolution;signature.state=state();
     std::array<Loaded*,categoryCount> selectedPieces{};
     for(int n=1;n<=static_cast<int>(categoryCount);++n){
         auto c=static_cast<Category>(n);auto at=ci(c);int ordinal=selected(c);
@@ -99,18 +152,29 @@ Image CharacterEngine::render(){
         if(it!=finishes_.end())signature.finishes[at]=it->second;
     }
     if(frameCache_&&frameCache_->signature==signature){
-        ++renderStats_.frameHits;return frameCache_->image;
+        ++renderStats_.frameHits;Image result=frameCache_->image;trimMemory();return result;
     }
     frameCache_.reset();
     auto bg=state().palette.background;bg.a=255;
-    Image result(size_,size_,state().backgroundOn?bg:Pixel{});
+    Image result(resolution,resolution,state().backgroundOn?bg:Pixel{});
     auto draw=[&](Category c){
         const auto at=ci(c);
         const auto* loaded=selectedPieces[at];if(!loaded)return;
         const auto& piece=loaded->piece;
-        const Rect bounds=piece.sourceBounds();
-        if(bounds.empty())return;
-        if(state().rawPreview){compositeOverBounds(result,piece.source(),bounds);return;}
+        const Rect nativeBounds=piece.sourceBounds();
+        if(nativeBounds.empty())return;
+        const Rect bounds=detail::scaledBounds(nativeBounds,size_,resolution);
+        if(state().rawPreview){
+            if(resolution==size_)compositeOverBounds(result,piece.source(),bounds);
+            else{
+                Image sampled(bounds.width(),bounds.height());
+                for(int y=0;y<sampled.height();++y)for(int x=0;x<sampled.width();++x)
+                    sampled.at(x,y)=piece.source().at(detail::nativeCoordinate(x+bounds.x0,resolution,size_),
+                                                     detail::nativeCoordinate(y+bounds.y0,resolution,size_));
+                compositeOverAt(result,sampled,bounds.x0,bounds.y0);
+            }
+            return;
+        }
         VisualContext visual;
         visual.eyes=state().eyes;visual.effects=state().effects;visual.effectsEnabled=state().effectsEnabled;
         visual.finish=signature.finishes[at];
@@ -129,7 +193,7 @@ Image CharacterEngine::render(){
         // Validate/clamp before checking cache, including settings not used by this category.
         visual=visual::normalized(visual);
         MaterialSignature key;
-        key.mode=mode_;key.ordinal=selected(c);key.sourceRevision=signature.stamps[at][0];
+        key.mode=mode_;key.ordinal=selected(c);key.resolution=resolution;key.sourceRevision=signature.stamps[at][0];
         key.palette=relevantPalette(state().palette,mode_,c);
         if(c==Category::Eyes)key.eyes=visual.eyes;
         key.effects=relevantEffects(visual.effects,visual.effectsEnabled,c);
@@ -142,7 +206,7 @@ Image CharacterEngine::render(){
         }else{
             ++renderStats_.materialMisses;
             CachedPiece fresh;fresh.signature=key;fresh.bounds=bounds;
-            fresh.material=recolorRegion(piece.source(),bounds,mode_,c,key.ordinal,state().palette,&visual,renderWorkers_);
+            fresh.material=recolorPreviewRegion(piece.source(),bounds,resolution,resolution,mode_,c,key.ordinal,state().palette,&visual,renderWorkers_);
             entry=std::move(fresh);
         }
         entry->lastUsed=++cacheClock_;
@@ -152,7 +216,7 @@ Image CharacterEngine::render(){
                 ++renderStats_.paintHits;
             }else{
                 ++renderStats_.paintMisses;
-                entry->painted=piece.renderRegion(*entry->material,bounds.x0,bounds.y0);
+                entry->painted=piece.renderPreviewRegion(*entry->material,bounds.x0,bounds.y0,resolution,resolution);
                 entry->paintStamp=signature.stamps[at];
             }
             image=&*entry->painted;
@@ -163,13 +227,14 @@ Image CharacterEngine::render(){
     // Authored layer order from 1.6.
     for(auto c:{Category::Body,Category::BackHair,Category::Socks,Category::Lower,Category::Upper,Category::Outfit,Category::Shoes})draw(c);
     if(state().effectsEnabled&&!state().rawPreview&&selected(Category::Body)&&state().effects.freckles>0)
-        applyFreckles(result,mode_,state().palette,state().effects);
+        applyFreckles(result,mode_,state().palette,state().effects,size_,size_);
     for(auto c:{Category::Eyes,Category::Mouth,Category::Nose})draw(c);
     if(!state().browsInFront)draw(Category::Brows);
     draw(Category::FrontHair);draw(Category::CompleteHair);
     if(state().browsInFront)draw(Category::Brows);
     draw(Category::Accessory);
     if(cacheBudget_)frameCache_=CachedFrame{std::move(signature),result};
+    trimMemory();
     return result;
 }
 }

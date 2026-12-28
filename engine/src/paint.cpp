@@ -1,5 +1,6 @@
 #include "avatar/paint.hpp"
 #include "blend.hpp"
+#include "sampling.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -475,6 +476,13 @@ void Layer::setHistoryCacheBudget(std::size_t bytes){
     if(active_)throw std::logic_error("stroke active");
     historyBudget_=bytes;trimHistoryCache();
 }
+void Layer::trimHistoryCacheTo(std::size_t bytes){
+    const auto active=raster_.recordingBytes();
+    while(!historyCache_.empty()&&(!bytes||active>bytes||historyBytes_>bytes-active)){
+        auto it=historyCache_.begin();
+        historyBytes_-=it->second.delta.bytes();historyCache_.erase(it);
+    }
+}
 void Layer::trimHistoryCache(){
     while(!historyCache_.empty()&&(!historyBudget_||historyBytes_>historyBudget_-raster_.recordingBytes())){
         auto it=historyCache_.begin();
@@ -635,6 +643,42 @@ Image Piece::renderRegion(const Image& recolored,int ox,int oy) const{
             }else{
                 // Read neighbouring tiles for the existing nine-sample blur.
                 applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,layer.blur(),layer.affectedBounds());
+            }
+        }
+    }
+    return out;
+}
+Image Piece::renderPreviewRegion(const Image& recolored,int ox,int oy,int width,int height)const{
+    if(width<1||height<1||width>source_.width()||height>source_.height()||
+       ox<0||oy<0||ox>width-recolored.width()||oy>height-recolored.height())
+        throw std::out_of_range("invalid preview crop");
+    if(width==source_.width()&&height==source_.height())return renderRegion(recolored,ox,oy);
+    Image out=recolored;
+    for(Channel ch:{Channel::Drawing,Channel::Texture,Channel::Shadow,Channel::Light}){
+        auto it=layers_.find(ch);
+        const Layer* layer=it==layers_.end()?nullptr:&it->second;
+        const bool painted=layer&&layer->visible()&&layer->opacity()>0&&layer->allocatedTileCount();
+        const bool weave=ch==Channel::Texture&&weave_&&weave_->opacity>0&&weave_->intensity>0;
+        if(!painted&&!weave)continue;
+        const int dx=painted?static_cast<int>(std::lround(layer->blur()*.018f*source_.width())):0;
+        const int dy=painted?static_cast<int>(std::lround(layer->blur()*.018f*source_.height())):0;
+        auto bounds=painted?layer->affectedBounds():Rect{};
+        for(int y=0;y<out.height();++y){
+            int ny=detail::nativeCoordinate(y+oy,height,source_.height());
+            for(int x=0;x<out.width();++x){
+                int nx=detail::nativeCoordinate(x+ox,width,source_.width());
+                auto& p=out.data()[static_cast<std::size_t>(y)*out.width()+x];
+                auto i=static_cast<std::size_t>(ny)*source_.width()+nx;
+                if(!p.a||(!editableMask_.empty()&&!editableMask_[i]))continue;
+                float m=editableMask_.empty()?1.f:f(editableMask_[i]);
+                if(weave){
+                    const auto& w=*weave_;
+                    p=clipped(p,weavePixel(nx,ny,w.color,w.spacing,w.intensity),w.opacity*m,w.blend);
+                }
+                if(painted&&nx>=bounds.x0-dx&&nx<bounds.x1+dx&&ny>=bounds.y0-dy&&ny<bounds.y1+dy){
+                    auto overlay=dx||dy?blurred(layer->raster_,nx,ny,dx,dy):layer->raster_.at(nx,ny);
+                    p=clipped(p,overlay,layer->opacity()*m,layer->blend());
+                }
             }
         }
     }

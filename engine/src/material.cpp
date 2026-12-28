@@ -1,6 +1,7 @@
 #include "avatar/character.hpp"
 #include "visual_math.hpp"
 #include "parallel_rows.hpp"
+#include "sampling.hpp"
 #include <optional>
 
 #include <algorithm>
@@ -24,8 +25,8 @@ void candidate(V c,V key,V target,V ink,float& best,V& q,float& material){
     best=err;q=mix(ink,target,w);material=w;
 }
 }
-static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext,bool mask,unsigned workers){
-    if(region.empty()||region.x0<0||region.y0<0||region.x1>input.width()||region.y1>input.height())throw std::out_of_range("invalid recolor region");
+static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext,bool mask,unsigned workers,int width,int height){
+    if(width<1||height<1||width>input.width()||height>input.height()||region.empty()||region.x0<0||region.y0<0||region.x1>width||region.y1>height)throw std::out_of_range("invalid recolor region");
     const bool full=mode==Mode::WholeBody;
     const bool hair=isHair(cat),cloth=isCloth(cat),foot=isFoot(cat),accessory=cat==Category::Accessory;
     const bool fold=full&&cat==Category::Lower&&ordinal<=2;
@@ -41,18 +42,21 @@ static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Ca
     MaterialImage out{Image(region.width(),region.height()),mask?std::vector<std::uint8_t>(static_cast<std::size_t>(region.width())*region.height()):std::vector<std::uint8_t>{}};
     std::optional<Prepared> visual;
     if(visualContext)visual=prepare(mode,cat,input,*visualContext);
+    const bool native=width==input.width()&&height==input.height();
     const auto* source=input.data();
     auto* dest=out.image.data();
     auto* coverageMask=out.editableMask.data();
     detail::parallelRows(region.y0,region.y1,region.width(),workers,[&](int first,int last){
     for(int y=first;y<last;++y)for(int x=region.x0;x<region.x1;++x){
         const auto i=static_cast<std::size_t>(y-region.y0)*region.width()+x-region.x0;
-        auto pixel=source[static_cast<std::size_t>(y)*input.width()+x];
+        const int nx=native?x:detail::nativeCoordinate(x,width,input.width());
+        const int ny=native?y:detail::nativeCoordinate(y,height,input.height());
+        auto pixel=source[static_cast<std::size_t>(ny)*input.width()+nx];
         dest[i]=pixel;
         if(!pixel.a)continue;
         V c=from(pixel),q=c;
         vec2 uv;
-        if(visual)uv={(static_cast<float>(x)+.5f)/input.width(),(static_cast<float>(y)+.5f)/input.height()};
+        if(visual)uv={(static_cast<float>(nx)+.5f)/input.width(),(static_cast<float>(ny)+.5f)/input.height()};
         float material=0,best=1;
         if(full&&cloth){
             bool red=c.r>.10f&&c.g<c.r*.16f&&c.b<c.r*.16f;
@@ -120,9 +124,13 @@ static MaterialImage recolorInternal(const Image& input,Rect region,Mode mode,Ca
     return out;
 }
 MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts,unsigned workers){
-    return recolorInternal(input,{0,0,input.width(),input.height()},mode,cat,ordinal,p,opts,true,workers);
+    return recolorInternal(input,{0,0,input.width(),input.height()},mode,cat,ordinal,p,opts,true,workers,input.width(),input.height());
 }
 Image recolorRegion(const Image& input,Rect region,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts,unsigned workers){
-    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false,workers).image;
+    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false,workers,input.width(),input.height()).image;
 }
+Image recolorPreviewRegion(const Image& input,Rect region,int width,int height,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* opts,unsigned workers){
+    return recolorInternal(input,region,mode,cat,ordinal,p,opts,false,workers,width,height).image;
+}
+
 }

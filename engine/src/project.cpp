@@ -241,6 +241,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     CharacterEngine next(projectRoot_,size_);
     next.cacheBudget_=cacheBudget_;
     next.renderWorkers_=renderWorkers_;
+    next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
     if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3")){
@@ -377,6 +378,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         warn(report,"Legacy TXT imported: old mask strokes are replayed at native resolution; appearance may differ slightly.");
     }
     next.prune();
+    next.trimMemory();
     *this=std::move(next);
     return report;
 }

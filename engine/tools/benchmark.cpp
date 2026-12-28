@@ -52,6 +52,13 @@ int main(int argc,char** argv){
     layer.beginStroke(Brush{{120,40,80,255},40,.3f,.8f,false,true},{700,1300,1});
     measure("live brush",4,[&](int i){layer.appendPoint({720.f+20*i,1300.f+20*i,1});render();});
     layer.endStroke();
+    measure("500px preview palette change",4,[&](int i){
+        engine.palette().outfit.primary.r=static_cast<std::uint8_t>(120+i*20);
+        auto im=engine.renderPreview(500);if(im.width()!=500)throw std::runtime_error("invalid preview");
+    });
+    auto memory=engine.memoryStats();
+    std::cout<<"estimated retained MiB: "<<memory.estimatedBytes()/1048576.0
+             <<", original MiB: "<<memory.sourceBytes/1048576.0<<'\n';
     std::cout<<"paint tiles: "<<layer.allocatedTileCount()<<", raster KiB: "<<layer.allocatedRasterBytes()/1024.0<<'\n';
     // Isolate history operations from frame rendering, with the same input on both layers.
     Layer cached(side,side,Blend::Normal),replayed(side,side,Blend::Normal);

@@ -176,6 +176,7 @@ public:
     void setHistoryCacheBudget(std::size_t bytes);
     std::size_t historyCacheBudget() const noexcept{return historyBudget_;}
     std::size_t historyCacheBytes() const noexcept{return historyBytes_+raster_.recordingBytes();}
+    void trimHistoryCacheTo(std::size_t bytes);
     HistoryStats historyStats() const noexcept{return historyStats_;}
     // Full-size compatibility view, allocated only when explicitly requested.
     const Image& raster() const;
@@ -230,6 +231,9 @@ public:
     Image render() const;
     Image renderOn(const Image& recolored) const;
     Image renderRegion(const Image& recolored,int x,int y) const;
+    Image renderPreviewRegion(const Image& recolored,int x,int y,int width,int height) const;
+    std::size_t editableMaskBytes()const noexcept{return editableMask_.size();}
+
     Rect sourceBounds() const noexcept {return sourceBounds_;}
     void setEditableMask(std::vector<std::uint8_t> mask);
     std::array<std::uint64_t,6> renderStamp() const noexcept;

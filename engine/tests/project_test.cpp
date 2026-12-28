@@ -103,9 +103,10 @@ int main(){
     asset(temp.path,Mode::Portrait,Category::Outfit,"001.png",outfit);
     CharacterEngine restored(temp.path,size);
     restored.setRenderWorkers(1);
+    restored.setMemoryTarget(12345678);
     auto report=restored.loadProject(project);
     CHECK(!report.legacy&&report.warnings.empty());
-    CHECK(restored.renderWorkers()==1);
+    CHECK(restored.renderWorkers()==1&&restored.memoryTarget()==12345678);
     CHECK(restored.mode()==Mode::WholeBody&&restored.render().pixels()==whole.pixels());
     restored.switchMode(Mode::Portrait);
     CHECK(restored.selected(Category::Outfit)==2);

@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 10, 0.10.0)
+# Avatar Studio Native — núcleo C++ (etapa 11, 0.11.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -492,13 +492,64 @@ garante aceleração em todos os computadores; há overhead de criação de
 threads por região, e o aplicativo não usa um pool persistente. O motor
 não deve ser mutado simultaneamente por chamadas externas durante render().
 
+## Prévia em resolução reduzida e alvo de memória (etapa 11)
+
+renderPreview(size) produz um quadro quadrado de 1 até canvasSize() pixels
+de lado. É adequado durante mudanças de controles e navegação pelo catálogo:
+calcula apenas as amostras nativas necessárias ao quadro reduzido, incluindo
+recoloração, íris, textura, sombras projetadas, pintura, máscaras, dissolução,
+sardas e composição. Nenhuma cópia integral de material é criada para
+reduzir o resultado posteriormente. O arquivo de projeto e os traços
+permanecem em coordenadas do canvas original.
+
+```cpp
+auto preview = engine.renderPreview(500);   // Canvas de 2000 px: 1/16 dos pixels
+auto original = engine.render();            // Resolução nativa
+engine.exportPng("personagem.png");          // Sempre resolução nativa
+```
+
+O método utiliza amostragem de vizinho mais próximo no centro de cada
+pixel de prévia. É uma visualização rápida, não uma redução com antialias;
+linhas muito finas e texturas podem desaparecer ou sofrer aliasing.
+A seleção e as máscaras continuam na resolução original. Os caches
+identificam a resolução, compartilhando a mesma capacidade (alternar
+entre preview e exportação pode reconstruir materiais). O teste de
+prévia compara diretamente cada amostra com o quadro integral,
+inclusive com efeitos, máscaras, camadas, fundo e modo original.
+
+### Controle de memória
+
+O alvo lógico padrão é de 256 MiB, ajustável por setMemoryTarget(bytes).
+Zero desativa esse alvo, mantendo os limites independentes já existentes.
+memoryStats() separa bytes de PNGs decodificados, máscaras, rasters de
+pintura (incluindo uma vista raster integral solicitada explicitamente),
+cache do histórico, materiais/pintura processados e quadro retido.
+estimatedBytes() soma as categorias e overTarget() indica excesso.
+
+trimMemory() é chamado após renderização, restauração de projeto e mudança
+de alvo. Descarta primeiro o quadro retido, depois os materiais em ordem LRU,
+e por último a aceleração do histórico (priorizando peças não selecionadas).
+As referências a peças editadas, os traços, imagens originais e blocos atuais
+nunca são removidos para atender ao alvo; se os dados não descartáveis já
+excedem o alvo, o indicador continua ativo. Um traço em andamento conserva
+sua diferença de cancelamento e pode também ultrapassar o alvo.
+
+O valor é uma estimativa conservadora dos buffers principais, não RAM real
+ou limite rígido de processo. Não contabiliza arquivos PNG comprimidos,
+ponteiros, estruturas de catálogo, vetores de pontos, imagens incorporadas
+de pincéis, pilhas dos workers ou buffers temporários/quadros do chamador.
+O cache de histórico contabiliza referências compartilhadas de forma
+conservadora. O alvo não altera a qualidade da exportação; sob forte pressão
+pode haver reconstrução de cache e undo mais lento. A configuração de execução
+não é salva no .avatar, mas é preservada quando um projeto é restaurado
+na mesma instância do motor.
+
 ## Próximas migrações
 
-1. Gerenciamento global da memória, opções de prévia rápida e avaliação
-   de componentes adicionais do Krita.
-2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
+1. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
-3. Validar e compilar no Windows com o acervo real.
+2. Avaliar componentes adicionais do Krita e validar/compilar no Windows
+   com o acervo real.
 
 Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo de operações fora

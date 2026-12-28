@@ -1,4 +1,5 @@
 #include "visual_math.hpp"
+#include "sampling.hpp"
 #include <random>
 
 namespace avatar::visual {
@@ -176,7 +177,7 @@ V finishColor(V q,V c,float material,vec2 uv,const Image& source,Category cat,
 } // namespace avatar::visual
 
 namespace avatar {
-void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings){
+void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings,int nativeWidth,int nativeHeight){
     using namespace visual;
     VisualContext options;options.effects=settings;
     auto e=normalized(options).effects;
@@ -184,7 +185,12 @@ void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& 
     const bool full=mode==Mode::WholeBody;
     std::mt19937 rng(static_cast<std::uint32_t>(e.seed));
     auto random=[&](){return static_cast<float>(rng()>>8)/16777216.f;};
-    const float sx=image.width()/2000.f,sy=image.height()/2000.f;
+    if(!nativeWidth)nativeWidth=image.width();
+    if(!nativeHeight)nativeHeight=image.height();
+    if(nativeWidth<image.width()||nativeHeight<image.height()||nativeWidth>8192||nativeHeight>8192)
+        throw std::invalid_argument("invalid native freckle size");
+    const bool native=nativeWidth==image.width()&&nativeHeight==image.height();
+    const float sx=nativeWidth/2000.f,sy=nativeHeight/2000.f;
     V color=from(palette.skin)*V{.53f,.40f,.32f};
     Image overlay(image.width(),image.height());
     for(int j=1;j<=e.freckles;++j){
@@ -195,10 +201,19 @@ void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& 
         float opacity=(.18f+random()*.32f)*e.freckleOpacity/.55f;
         float radius=(1.2f+random()*2.8f)*e.freckleSize;
         float rx=radius*sx,ry=radius*(.65f+random()*.35f)*sy;
-        int x0=std::max(0,static_cast<int>(std::floor(cx-rx-1))),x1=std::min(image.width()-1,static_cast<int>(std::ceil(cx+rx+1)));
-        int y0=std::max(0,static_cast<int>(std::floor(cy-ry-1))),y1=std::min(image.height()-1,static_cast<int>(std::ceil(cy+ry+1)));
-        for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
-            float dist=length(vec2{(x+.5f-cx)/rx,(y+.5f-cy)/ry});
+        int x0=std::max(0,static_cast<int>(std::floor(cx-rx-1))),x1=std::min(nativeWidth-1,static_cast<int>(std::ceil(cx+rx+1)));
+        int y0=std::max(0,static_cast<int>(std::floor(cy-ry-1))),y1=std::min(nativeHeight-1,static_cast<int>(std::ceil(cy+ry+1)));
+        if(x0>x1||y0>y1)continue;
+        Rect region{x0,y0,x1+1,y1+1};
+        if(!native){
+            const auto xr=detail::scaledBounds({x0,0,x1+1,0},nativeWidth,image.width());
+            const auto yr=detail::scaledBounds({0,y0,0,y1+1},nativeHeight,image.height());
+            region={xr.x0,yr.y0,xr.x1,yr.y1};
+        }
+        for(int y=region.y0;y<region.y1;++y)for(int x=region.x0;x<region.x1;++x){
+            const int nx=native?x:detail::nativeCoordinate(x,image.width(),nativeWidth);
+            const int ny=native?y:detail::nativeCoordinate(y,image.height(),nativeHeight);
+            float dist=length(vec2{(nx+.5f-cx)/rx,(ny+.5f-cy)/ry});
             float alpha=(1-smooth(.8f,1.1f,dist))*opacity;
             if(alpha<=0)continue;
             auto& p=overlay.at(x,y);

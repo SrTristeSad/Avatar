@@ -97,8 +97,12 @@ MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal
                       const VisualContext* visual=nullptr,unsigned workers=0);
 Image recolorRegion(const Image& source,Rect region,Mode mode,Category category,int ordinal,
                     const Palette& palette,const VisualContext* visual=nullptr,unsigned workers=0);
+// Shade only preview samples; region is in preview canvas coordinates.
+Image recolorPreviewRegion(const Image& source,Rect region,int width,int height,Mode mode,
+                           Category category,int ordinal,const Palette& palette,
+                           const VisualContext* visual=nullptr,unsigned workers=0);
 Image irisPreview(Pixel base,int style,float pupil=.48f,float shine=.85f,int size=128);
-void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings);
+void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings,int nativeWidth=0,int nativeHeight=0);
 
 struct ProjectLoadReport {
     bool legacy{false};
@@ -108,6 +112,13 @@ struct PaletteDraw {std::string theme;int skinGroup{};};
 struct RenderStats {
     std::uint64_t frames{},frameHits{},materialHits{},materialMisses{},paintHits{},paintMisses{},evictions{};
     std::size_t cachedPieceBytes{},cachedFrameBytes{};
+};
+struct MemoryStats {
+    std::size_t sourceBytes{},maskBytes{},paintBytes{},historyCacheBytes{},pieceCacheBytes{},frameCacheBytes{},targetBytes{};
+    std::size_t estimatedBytes()const noexcept{
+        return sourceBytes+maskBytes+paintBytes+historyCacheBytes+pieceCacheBytes+frameCacheBytes;
+    }
+    bool overTarget()const noexcept{return targetBytes&&estimatedBytes()>targetBytes;}
 };
 class CharacterEngine {
 public:
@@ -129,7 +140,14 @@ public:
     // Returns editable data for the current piece. Its paint is retained when
     // switching pieces/modes; references remain valid for edited pieces.
     Piece& edit(Category category);
+    int canvasSize()const noexcept{return size_;}
     Image render();
+    Image renderPreview(int size);
+    // Soft target for reclaimable caches; edited originals are never discarded.
+    void setMemoryTarget(std::size_t bytes);
+    std::size_t memoryTarget()const noexcept{return memoryTarget_;}
+    MemoryStats memoryStats()const noexcept;
+    void trimMemory();
     // 0 chooses up to four CPU workers, 1 forces sequential rendering, max 8.
     void setRenderWorkers(unsigned workers);
     unsigned renderWorkers() const noexcept{return renderWorkers_;}
@@ -171,6 +189,7 @@ private:
     struct MaterialSignature {
         Mode mode{};
         int ordinal{};
+        int resolution{};
         std::uint64_t sourceRevision{};
         Palette palette;
         EyeSettings eyes;
@@ -189,6 +208,7 @@ private:
     };
     struct FrameSignature {
         Mode mode{};
+        int resolution{};
         CharacterState state;
         std::array<Finish,categoryCount> finishes{};
         std::array<std::array<std::uint64_t,6>,categoryCount> stamps{};
@@ -199,9 +219,11 @@ private:
     std::optional<CachedFrame> frameCache_;
     std::size_t cacheBudget_{64u*1024u*1024u};
     unsigned renderWorkers_{};
+    std::size_t memoryTarget_{256u*1024u*1024u};
     std::uint64_t cacheClock_{};
     RenderStats renderStats_;
     std::size_t pieceCacheBytes() const noexcept;
     void trimCache();
+    Image renderAtSize(int resolution);
 };
 }

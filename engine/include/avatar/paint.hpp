@@ -87,6 +87,8 @@ struct Brush {
 struct BrushPreset { std::string_view id, label; Brush brush; };
 std::span<const BrushPreset> brushPresets() noexcept;
 Brush makeBrushPreset(std::string_view id, Pixel color);
+// Normalize brush values exactly as the rasterizer does, without painting.
+Brush normalizeBrush(Brush brush);
 Brush makeImageBrush(Image image, ImageBrushMode mode, Pixel color={0,0,0,255});
 
 struct Stroke { Brush brush; std::vector<Point> points; };
@@ -167,6 +169,7 @@ public:
     void paint(Stroke stroke);
     void beginStroke(Brush brush,Point point);
     void appendPoint(Point point);
+    void appendPoints(std::span<const Point> points);
     void endStroke();
     void cancelStroke();
     bool strokeActive() const noexcept {return active_.has_value();}

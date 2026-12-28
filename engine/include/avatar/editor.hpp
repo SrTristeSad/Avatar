@@ -25,6 +25,8 @@ Image makeThumbnail(const Image& image,int size);
 enum class EyeSide { Left, Right };
 const std::array<int,38>& eyeStyleIds() noexcept;
 
+struct CanvasSample { int x{},y{};float pressure{1}; };
+
 class EditorSession {
 public:
     explicit EditorSession(const std::filesystem::path& root,int size=2000);
@@ -42,6 +44,9 @@ public:
     void select(int ordinal);
     void usePreset(std::string_view id);
     void resetBrush();
+    void saveBrushPreferences(const std::filesystem::path& path)const;
+    void loadBrushPreferences(const std::filesystem::path& path);
+    void copyBrushPreferencesFrom(const EditorSession& other);
     void toggleEraser();
     std::size_t activePresetIndex()const noexcept{return activePreset_;}
     bool hasImageBrush()const noexcept{return imageBrush_.has_value()||brush_.image.get();}
@@ -56,6 +61,7 @@ public:
     // Reject down events outside the artwork, clamp captured motion to it.
     bool beginStroke(Rect viewport,int x,int y,float pressure=1);
     void appendStroke(Rect viewport,int x,int y,float pressure=1);
+    void appendStroke(Rect viewport,std::span<const CanvasSample> samples);
     void endStroke();
     void cancelStroke();
     bool undo();

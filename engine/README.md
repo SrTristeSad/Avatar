@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 15, 0.15.0)
+# Avatar Studio Native — núcleo C++ (etapa 16, 0.16.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -655,12 +655,36 @@ com uma mesa digitalizadora e driver Windows Ink.
   traço, restaura a qualidade escolhida. A pintura e a exportação mantêm
   sempre a resolução do projeto. Não é execução assíncrona nem garantia de FPS.
 
+## Entrada de caneta em lote e biblioteca de pincéis (etapa 16)
+
+- Win32 recupera amostras agrupadas pelo Windows Ink com
+  GetPointerPenInfoHistory e as envia em ordem cronológica ao núcleo.
+  São consideradas somente amostras em contato; até 256 por mensagem,
+  com fallback para a amostra atual se o histórico estiver indisponível.
+- O rasterizador valida o lote antes de pintar, ignora duplicatas exatas
+  consecutivas e mantém alterações de pressão mesmo sem deslocamento.
+  Cada lote atualiza a revisão e ajusta o cache uma vez. Mantêm-se os
+  limites existentes de 600 traços e 12.000 pontos por camada. O traço permanece
+  uma operação de undo, com o mesmo resultado de amostras individuais.
+- Preferências de pincéis independentes do arquivo de avatar: presets,
+  cor compartilhada, último pincel, borracha e último PNG incorporado.
+  Formato versionado .avbrush; leitura validada antes de substituir o
+  estado, gravação por arquivo temporário. O PNG pode ser usado mesmo
+  se o arquivo original for removido. Nenhuma mudança no formato .avatar.
+- No Windows, as preferências são lidas no início e salvas ao fechar
+  em %LOCALAPPDATA%/AvatarStudio/brushes.avbrush. Também é possível
+  exportar/importar manualmente pelo painel Camada. Trocar a pasta de
+  artes mantém os pincéis da sessão. Um arquivo local
+  inválido não é sobrescrito automaticamente até importação válida.
+- Testes sintéticos cobrem igualdade do raster entre entradas em lote
+  e individuais, rejeição de lote inválido, undo/redo e roundtrip de
+  preferências com PNG incorporado. A latência física ainda não foi medida.
+
 ## Próximas migrações
 
-1. Melhorar a continuidade e latência dos eventos de caneta, e validar a
-   pintura em alta resolução no Windows.
-2. Avaliar componentes adicionais do Krita e validar a interação no Windows
-   com o acervo real.
+1. Refinar a composição e prévia durante traços, validar em uma mesa
+   digitalizadora real e com o acervo privado.
+2. Avaliar componentes adicionais do Krita e novas ferramentas de pintura.
 
 Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo de operações fora
@@ -668,4 +692,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 14 passou no CI; a etapa 15 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 15 passou no CI; a etapa 16 requer nova compilação e validação visual.

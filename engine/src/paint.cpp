@@ -193,13 +193,11 @@ void rasterize(detail::TiledRaster& target,const Stroke& s){
     stamp(target,s.brush,s.points.front());
     for(std::size_t i=1;i<s.points.size();++i)segment(target,s.brush,s.points[i-1],s.points[i]);
 }
-void validate(Stroke& s, int width,int height) {
-    if (s.points.empty() || s.points.size()>maxPoints) throw std::invalid_argument("invalid stroke point count");
-    if (!std::isfinite(s.brush.size)) throw std::invalid_argument("invalid brush size");
-    s.brush.size=std::clamp(s.brush.size,1.0f,imageTip(s.brush)?2000.f:500.f);
-    s.brush.softness=unit(s.brush.softness);
-    s.brush.flow=unit(s.brush.flow);
-    auto& b=s.brush;
+Brush checkedBrush(Brush b){
+    if (!std::isfinite(b.size)) throw std::invalid_argument("invalid brush size");
+    b.size=std::clamp(b.size,1.0f,imageTip(b)?2000.f:500.f);
+    b.softness=unit(b.softness);
+    b.flow=unit(b.flow);
     if(b.tip<BrushTip::Round||b.tip>BrushTip::ImageColor||
        b.texture<BrushTexture::Solid||b.texture>BrushTexture::Fabric||
        b.pressureCurve<PressureCurve::Linear||b.pressureCurve>PressureCurve::Firm)
@@ -211,11 +209,17 @@ void validate(Stroke& s, int width,int height) {
     b.spacing=std::max(.02f,unit(b.spacing));
     b.sizePressure=unit(b.sizePressure);b.flowPressure=unit(b.flowPressure);
     b.textureAmount=unit(b.textureAmount);
-    for(auto& p:s.points) {
-        if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>width||p.y>height)
-            throw std::invalid_argument("point outside canvas");
-        p.pressure=unit(p.pressure);
-    }
+    return b;
+}
+Point checkedPoint(Point p,int width,int height){
+    if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>width||p.y>height)
+        throw std::invalid_argument("point outside canvas");
+    p.pressure=unit(p.pressure);return p;
+}
+void validate(Stroke& s,int width,int height){
+    if(s.points.empty()||s.points.size()>maxPoints)throw std::invalid_argument("invalid stroke point count");
+    s.brush=checkedBrush(s.brush);
+    for(auto& p:s.points)p=checkedPoint(p,width,height);
 }
 void sameSize(const Image& a,const Image& b) {
     if(a.width()!=b.width()||a.height()!=b.height()) throw std::invalid_argument("image size mismatch");
@@ -285,6 +289,7 @@ std::span<const BrushPreset> brushPresets() noexcept{
     }();
     return presets;
 }
+Brush normalizeBrush(Brush brush){return checkedBrush(std::move(brush));}
 Brush makeBrushPreset(std::string_view id,Pixel color){
     for(const auto& preset:brushPresets())if(preset.id==id){
         Brush brush=preset.brush;brush.color=color;return brush;
@@ -517,13 +522,28 @@ void Layer::beginStroke(Brush brush,Point point){
     beginDelta();active_=std::move(s);
     stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());trimHistoryCache();changed();
 }
-void Layer::appendPoint(Point point){
+void Layer::appendPoint(Point point){appendPoints({&point,1});}
+void Layer::appendPoints(std::span<const Point> points){
     if(!active_)throw std::logic_error("no active stroke");
-    Stroke next{active_->brush,{point}};validate(next,raster_.width(),raster_.height());
-    std::size_t n=committedPoints_+active_->points.size()+1;
-    if(n>maxPoints)throw std::length_error("layer painting history full");
-    Point prev=active_->points.back();active_->points.push_back(next.points.front());
-    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());trimHistoryCache();changed();
+    // Validate the entire batch and count unique consecutive samples before changing pixels.
+    auto same=[](Point a,Point b){return a.x==b.x&&a.y==b.y&&a.pressure==b.pressure;};
+    Point prev=active_->points.back();std::size_t count=0;
+    for(auto p:points){
+        p=checkedPoint(p,raster_.width(),raster_.height());
+        if(!same(prev,p)){++count;prev=p;}
+    }
+    if(!count)return;
+    if(count>maxPoints-committedPoints_-active_->points.size())throw std::length_error("layer painting history full");
+    auto& samples=active_->points;
+    if(samples.size()+count>samples.capacity())
+        samples.reserve(std::min(maxPoints,std::max(samples.size()+count,samples.capacity()*2)));
+    prev=samples.back();
+    for(auto p:points){
+        p=checkedPoint(p,raster_.width(),raster_.height());
+        if(same(prev,p))continue;
+        samples.push_back(p);segment(raster_,active_->brush,prev,p);include(active_->brush,p);prev=p;
+    }
+    trimHistoryCache();changed();
 }
 void Layer::endStroke(){
     if(!active_)throw std::logic_error("no active stroke");

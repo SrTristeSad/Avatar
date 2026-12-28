@@ -99,6 +99,12 @@ void EditorSession::resetBrush(){
     brush_=activePreset_==brushPresets().size()?imageDefault_.value():makeBrushPreset(brushPresets()[activePreset_].id,color);
     brush_.color=color;
 }
+void EditorSession::copyBrushPreferencesFrom(const EditorSession& other){
+    if(this==&other)return;
+    cancelStroke();brush_=other.brush_;activePreset_=other.activePreset_;
+    previousPaintPreset_=other.previousPaintPreset_;modifiedPresets_=other.modifiedPresets_;
+    imageBrush_=other.imageBrush_;imageDefault_=other.imageDefault_;
+}
 Image EditorSession::brushPreview(int width,int height)const{
     if(width<32||width>512||height<24||height>192)throw std::invalid_argument("invalid brush preview size");
     Layer preview(width,height,Blend::Normal);
@@ -177,6 +183,12 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     return true;
 }
 void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){if(strokeLayer_&&!viewport.empty())strokeLayer_->appendPoint(point(viewport,x,y,pressure));}
+void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> samples){
+    if(!strokeLayer_||viewport.empty()||samples.empty())return;
+    std::vector<Point> points;points.reserve(samples.size());
+    for(auto sample:samples)points.push_back(point(viewport,sample.x,sample.y,sample.pressure));
+    strokeLayer_->appendPoints(points);
+}
 void EditorSession::endStroke(){if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}}
 void EditorSession::cancelStroke(){if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}}
 bool EditorSession::undo(){cancelStroke();if(!canPaint()||!canUndo())return false;bool result=layer().undo();if(result)markDirty();return result;}

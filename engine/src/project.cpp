@@ -1,4 +1,4 @@
-#include "avatar/character.hpp"
+#include "avatar/editor.hpp"
 #include "visual_math.hpp"
 
 #include <algorithm>
@@ -188,6 +188,85 @@ void checkPainting(Category c){
     if(c==Category::Eyes||c==Category::Brows||c==Category::Mouth||c==Category::Nose)throw std::runtime_error("invalid painting category");
 }
 void warn(ProjectLoadReport& report,std::string s){if(report.warnings.size()<100)report.warnings.push_back(std::move(s));}
+}
+// Separate user preferences; never add editor settings to avatar project records.
+void EditorSession::saveBrushPreferences(const std::filesystem::path& path)const{
+    Records r;auto presets=brushPresets();auto imported=presets.size();
+    auto token=[&](std::size_t index){return index==imported?std::string("png"):std::string(presets[index].id);};
+    r["format"]="avatar-brush-preferences-1";r["active"]=token(activePreset_);r["previous"]=token(previousPaintPreset_);
+    r["color"]=value(brush_.color);
+    auto encodeBrush=[&](const Brush& input,int id){
+        Brush b=normalizeBrush(input);
+        if(const auto* image=b.image.get()){
+            static_assert(sizeof(Pixel)==4);
+            std::string_view raw(reinterpret_cast<const char*>(image->data()),image->pixels().size()*sizeof(Pixel));
+            r["image."+std::to_string(id)]=value(image->width())+","+value(image->height())+","+encode(raw);
+        }else id=0;
+        return strokeText({b,{{0,0,1}}},id);
+    };
+    for(std::size_t i=0;i<presets.size();++i){
+        auto it=modifiedPresets_.find(i);
+        if(i==activePreset_)r["preset."+token(i)]=encodeBrush(brush_,0);
+        else if(it!=modifiedPresets_.end())r["preset."+token(i)]=encodeBrush(it->second,0);
+    }
+    if(imageDefault_){
+        const Brush& currentImage=activePreset_==imported?brush_:imageBrush_.value();
+        r["png.current"]=encodeBrush(currentImage,1);
+        r["png.default"]=encodeBrush(*imageDefault_,2);
+    }
+    saveRecords(path,r);
+}
+void EditorSession::loadBrushPreferences(const std::filesystem::path& path){
+    const auto r=readRecords(path);auto presets=brushPresets();auto imported=presets.size();
+    auto required=[&](const std::string& key)->const std::string&{
+        auto it=r.find(key);if(it==r.end())throw std::runtime_error("missing brush preference: "+key);return it->second;
+    };
+    if(required("format")!="avatar-brush-preferences-1")throw std::runtime_error("unsupported brush preferences");
+    auto index=[&](std::string_view id){
+        if(id=="png")return imported;
+        for(std::size_t i=0;i<presets.size();++i)if(presets[i].id==id)return i;
+        throw std::runtime_error("unknown brush preference preset");
+    };
+    auto active=index(required("active")),previous=index(required("previous"));
+    auto col=pixel(required("color"));
+    std::map<int,BrushImage> images;
+    for(int id:{1,2}){
+        auto it=r.find("image."+std::to_string(id));if(it==r.end())continue;
+        auto parts=split(it->second,',');
+        if(parts.size()!=3)throw std::runtime_error("invalid brush preference image");
+        int w=number<int>(parts[0]),h=number<int>(parts[1]);
+        if(w<1||h<1||w>BrushImage::maxDimension||h>BrushImage::maxDimension||parts[2].size()!=static_cast<std::size_t>(w)*h*8)
+            throw std::runtime_error("invalid brush preference dimensions");
+        auto raw=decode(parts[2]);Image img(w,h);
+        for(std::size_t i=0;i<img.pixels().size();++i)
+            img.data()[i]={static_cast<std::uint8_t>(raw[i*4]),static_cast<std::uint8_t>(raw[i*4+1]),
+                          static_cast<std::uint8_t>(raw[i*4+2]),static_cast<std::uint8_t>(raw[i*4+3])};
+        images.emplace(id,BrushImage(std::move(img)));
+    }
+    auto parse=[&](const std::string& data){
+        auto stroke=readStroke(data,false,{},1,3,&images);
+        if(stroke.points.size()!=1)throw std::runtime_error("invalid brush preference sample");
+        return normalizeBrush(stroke.brush);
+    };
+    std::map<std::size_t,Brush> saved;
+    for(std::size_t i=0;i<presets.size();++i){
+        auto it=r.find("preset."+std::string(presets[i].id));if(it==r.end())continue;
+        auto b=parse(it->second);
+        if(b.image.get()||b.erase!=presets[i].brush.erase)throw std::runtime_error("invalid built-in brush preference");
+        saved.emplace(i,std::move(b));
+    }
+    std::optional<Brush> currentImage,defaultImage;
+    if(r.contains("png.current")||r.contains("png.default")){
+        currentImage=parse(required("png.current"));defaultImage=parse(required("png.default"));
+        if(!currentImage->image.get()||!defaultImage->image.get()||currentImage->erase||defaultImage->erase)
+            throw std::runtime_error("invalid imported brush preference");
+    }
+    if((active==imported||previous==imported)&&!currentImage)throw std::runtime_error("missing imported brush preference");
+    if(previous<imported&&presets[previous].brush.erase)throw std::runtime_error("invalid previous brush");
+    Brush next=active==imported?*currentImage:saved.contains(active)?saved.at(active):makeBrushPreset(presets[active].id,col);
+    next.color=col;
+    cancelStroke();brush_=std::move(next);modifiedPresets_=std::move(saved);
+    activePreset_=active;previousPaintPreset_=previous;imageBrush_=std::move(currentImage);imageDefault_=std::move(defaultImage);
 }
 void CharacterEngine::saveProject(const std::filesystem::path& destination)const{
     Records r;

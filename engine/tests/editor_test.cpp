@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 using namespace avatar;
@@ -40,6 +41,22 @@ int main(){
     CHECK(tb.height()==56&&tb.width()<tb.height());
     for(auto p:thumb.pixels())CHECK(p.g==0);
     CHECK(makeThumbnail(Image(20,20),32).alphaBounds().empty());
+    // Batched input equals individually delivered input, including pressure-only changes.
+    Layer sequential(128,128,Blend::Normal),batched(128,128,Blend::Normal);
+    Brush testBrush=makeBrushPreset("chalk",{180,65,40,255});
+    Point start{12,12,.3f};
+    std::array<Point,5> samples{{start,{34,60,.5f},{34,60,.5f},{34,60,.8f},{110,98,1}}};
+    sequential.beginStroke(testBrush,start);batched.beginStroke(testBrush,start);
+    for(auto p:samples)sequential.appendPoint(p);
+    batched.appendPoints(samples);
+    CHECK(sequential.raster().pixels()==batched.raster().pixels());
+    auto before=batched.raster().pixels();auto revision=batched.revision();
+    std::array<Point,2> invalid{{{60,60,.7f},{200,0,1}}};
+    bool bad=false;try{batched.appendPoints(invalid);}catch(const std::invalid_argument&){bad=true;}
+    CHECK(bad&&batched.revision()==revision&&batched.raster().pixels()==before);
+    sequential.endStroke();batched.endStroke();
+    CHECK(batched.strokes().size()==1&&batched.strokes()[0].points.size()==4);
+    CHECK(batched.undo()&&batched.redo()&&batched.raster().pixels()==before);
     EditorSession e(t.path,size);CHECK(!e.dirty()&&e.canPaint()&&e.colorCount()==3);
     auto firstThumb=e.assetThumbnail(1);CHECK(firstThumb.width()==80&&e.thumbnailCacheEntries()==1);
     CHECK(e.assetThumbnail(1).pixels()==firstThumb.pixels()&&e.thumbnailCacheEntries()==1);
@@ -84,7 +101,9 @@ int main(){
     CHECK(large.previewResolution(2000)==500&&large.previewResolution(320)==320&&large.previewResolution(2000,false)==800);
     large.cancelStroke();CHECK(large.previewResolution(2000)==800);
     Rect view{20,30,276,286};CHECK(!e.beginStroke(view,19,50));
-    CHECK(e.beginStroke(view,148,158,.7f));e.appendStroke(view,999,-10,1);e.endStroke();
+    CHECK(e.beginStroke(view,148,158,.7f));
+    std::array<CanvasSample,2> screenSamples{{{148,158,.7f},{999,-10,1}}};
+    e.appendStroke(view,screenSamples);e.endStroke();
     auto* piece=e.engine().editedPiece(Category::Outfit);CHECK(piece!=nullptr);
     const auto& stroke=piece->layer(Channel::Drawing).strokes().front();
     CHECK(stroke.points[0].x==64&&stroke.points[0].y==64&&stroke.points[0].pressure==.7f);
@@ -101,11 +120,29 @@ int main(){
     e.stampImage(png,ImageBrushMode::LuminanceMask);CHECK(e.brush().tip==BrushTip::ImageMask);
     e.setLayerBlur(.22f);e.setLayerVisible(false);CHECK(!e.layerVisible()&&e.layerBlur()==.22f&&!e.beginStroke(view,120,120));
     e.setLayerVisible(true);CHECK(e.layerVisible());
+    // Roundtrip preferences independently of the avatar and source PNG.
+    e.brush().size=27;e.brush().rotation=45;e.brush().color={123,45,67,255};
+    auto importedBrush=e.brush();
+    e.toggleEraser();e.brush().size=17;
+    auto preferences=t.path/"brushes.avbrush";
+    e.saveBrushPreferences(preferences);e.saveBrushPreferences(preferences);
+    fs::remove(png);
+    EditorSession restored(t.path,size);restored.loadBrushPreferences(preferences);
+    CHECK(!restored.dirty()&&restored.brush().erase&&restored.brush().size==17);
+    EditorSession copied(t.path,size);copied.copyBrushPreferencesFrom(restored);
+    copied.toggleEraser();CHECK(copied.brush()==importedBrush&&!copied.dirty());
+    restored.toggleEraser();CHECK(restored.brush()==importedBrush);
+    restored.resetBrush();CHECK(restored.brush().size==8&&restored.brush().color==importedBrush.color);
+    restored.usePreset("ink");CHECK(restored.brush().size==8&&restored.brush().color==importedBrush.color);
+    auto savedBrush=restored.brush();
+    {std::ofstream broken(preferences);broken<<"format=invalid\n";}
+    bad=false;try{restored.loadBrushPreferences(preferences);}catch(const std::runtime_error&){bad=true;}
+    CHECK(bad&&restored.brush()==savedBrush&&!restored.dirty());
     auto path=t.path/"project.avatar";e.save(path);CHECK(!e.dirty());
     auto saved=e.engine().render();e.setMode(Mode::WholeBody);CHECK(e.dirty());
     e.open(path);CHECK(!e.dirty()&&e.engine().mode()==Mode::Portrait&&e.engine().render().pixels()==saved.pixels());
     CHECK(e.eyeStyle(EyeSide::Right)==28&&e.engine().state().eyes.heterochromia&&e.engine().state().eyes.pupil==.75f);
     CHECK(e.layerOpacity()==.3f&&e.layerBlend()==Blend::Add&&e.layerBlur()==.22f&&e.layerVisible());e.select(0);CHECK(!e.canPaint());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
-    std::cout<<"Native editor controller: eyes, zoom, thumbnails, palette, viewport mapping, strokes, files and modes passed\n";
+    std::cout<<"Native editor controller: batched input, brush preferences, eyes, thumbnails, strokes, files and modes passed\n";
 }

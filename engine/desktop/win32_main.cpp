@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -100,9 +100,24 @@ struct App{
     EyeSide eyeSide{EyeSide::Left};
     std::array<std::optional<Image>,5> shapeThumbs;
     std::array<std::optional<Image>,8> irisThumbs;
-    std::filesystem::path root,project;
+    std::filesystem::path root,project,brushPrefsPath;
+    bool autoBrushPrefs{true};
+    void loadLocalBrushPrefs(){
+        try{if(!brushPrefsPath.empty()&&std::filesystem::exists(brushPrefsPath))session->loadBrushPreferences(brushPrefsPath);}
+        catch(const std::exception& e){autoBrushPrefs=false;MessageBoxW(window,wide(e.what()).c_str(),L"Preferências de pincel preservadas (arquivo inválido)",MB_OK|MB_ICONWARNING);}
+    }
+    void saveLocalBrushPrefs(){
+        if(brushPrefsPath.empty()||!autoBrushPrefs)return;
+        std::filesystem::create_directories(brushPrefsPath.parent_path());
+        session->saveBrushPreferences(brushPrefsPath);
+    }
     explicit App(HINSTANCE h,std::filesystem::path initial):instance(h),root(std::move(initial)){
         session=std::make_unique<EditorSession>(root);
+        wchar_t local[MAX_PATH]{};
+        if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local))){
+            brushPrefsPath=std::filesystem::path(local)/L"AvatarStudio"/L"brushes.avbrush";
+            loadLocalBrushPrefs();
+        }
         bgBrush=CreateSolidBrush(background);panelBrush=CreateSolidBrush(panel);
         font=static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     }
@@ -214,6 +229,8 @@ struct App{
         button(LayerVisible,22,12,320,308,L"Camada visível",BS_AUTOCHECKBOX);
         button(AdaptivePreview,22,12,362,308,L"Prévia leve durante o traço",BS_AUTOCHECKBOX);check(AdaptivePreview,true);
         label(22,12,407,308,L"Restaura a qualidade escolhida ao finalizar.");
+        button(SaveBrushPrefs,22,12,438,150,L"Salvar pincéis…");
+        button(LoadBrushPrefs,22,170,438,150,L"Carregar pincéis…");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -500,10 +517,19 @@ struct App{
             case QuickEraser:if(tab==2&&session->canPaint()){session->toggleEraser();syncPaint();}return;
             case BrushReset:session->resetBrush();syncPaint();return;
             case AdaptivePreview:adaptivePreview=checked(id);break;
+            case SaveBrushPrefs:{
+                auto path=dialogFile(window,true,L"Preferências de pincéis (*.avbrush)\0*.avbrush\0\0",L"avbrush");
+                if(!path.empty())session->saveBrushPreferences(path);return;
+            }
+            case LoadBrushPrefs:{
+                auto path=dialogFile(window,false,L"Preferências de pincéis (*.avbrush)\0*.avbrush\0\0",L"avbrush");
+                if(!path.empty()){session->loadBrushPreferences(path);autoBrushPrefs=true;syncPaint();}return;
+            }
             case LayerVisible:if(session->canPaint()){session->setLayerVisible(checked(id));syncPaint();}break;
             case Root:{
                 if(!discard())return;auto dir=chooseRoot(window);if(dir.empty())return;
-                auto replacement=std::make_unique<EditorSession>(dir);session=std::move(replacement);root=dir;project.clear();view.reset();sync();break;
+                auto replacement=std::make_unique<EditorSession>(dir);replacement->copyBrushPreferencesFrom(*session);
+                session=std::move(replacement);root=dir;project.clear();view.reset();sync();break;
             }
             case Open:{
                 if(!discard())return;auto path=dialogFile(window,false,L"Projetos Avatar (*.avatar;*.txt)\0*.avatar;*.txt\0\0",L"avatar");
@@ -582,25 +608,48 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:{
                 const UINT32 id=GET_POINTERID_WPARAM(wp);
-                if(msg==WM_POINTERUP&&id==app->activePen){
-                    app->session->endStroke();app->activePen=0;app->requestFrame();return 0;
-                }
                 POINTER_INPUT_TYPE type{};
-                if(!GetPointerType(id,&type)||type!=PT_PEN)break;
+                if(!GetPointerType(id,&type)||type!=PT_PEN){
+                    if(msg==WM_POINTERUP&&id==app->activePen){
+                        app->session->endStroke();app->activePen=0;app->requestFrame();return 0;
+                    }
+                    break;
+                }
                 if(app->panning)return 0;
                 POINTER_PEN_INFO pen{};
-                if(!GetPointerPenInfo(id,&pen))return 0;
-                POINT p=pen.pointerInfo.ptPixelLocation;ScreenToClient(hwnd,&p);
-                float pressure=(pen.penMask&PEN_MASK_PRESSURE)?std::clamp(pen.pressure/1024.f,0.f,1.f):1.f;
-                if(msg==WM_POINTERDOWN&&app->tab==2&&!app->activePen){
-                    SetFocus(hwnd);
-                    if(app->session->beginStroke(app->viewport(),p.x,p.y,pressure))app->activePen=id;
-                }else if(id==app->activePen){
-                    if(msg==WM_POINTERUPDATE&&(pen.pointerInfo.pointerFlags&POINTER_FLAG_INCONTACT))
-                        app->session->appendStroke(app->viewport(),p.x,p.y,pressure);
-
+                if(!GetPointerPenInfo(id,&pen)){
+                    if(msg==WM_POINTERUP&&id==app->activePen){app->session->endStroke();app->activePen=0;app->requestFrame();}
+                    return 0;
                 }
-                app->requestFrame();return 0;
+                auto sample=[&](const POINTER_PEN_INFO& entry){
+                    POINT p=entry.pointerInfo.ptPixelLocation;ScreenToClient(hwnd,&p);
+                    float pressure=(entry.penMask&PEN_MASK_PRESSURE)?std::clamp(entry.pressure/1024.f,0.f,1.f):1.f;
+                    return CanvasSample{static_cast<int>(p.x),static_cast<int>(p.y),pressure};
+                };
+                if(msg==WM_POINTERDOWN&&app->tab==2&&!app->activePen){
+                    SetFocus(hwnd);auto p=sample(pen);
+                    if(app->session->beginStroke(app->viewport(),p.x,p.y,p.pressure)){app->activePen=id;app->requestFrame();}
+                }else if(id==app->activePen){
+                    if(pen.pointerInfo.pointerFlags&POINTER_FLAG_CANCELED){
+                        app->session->cancelStroke();app->activePen=0;
+                    }else{
+                        // Windows returns newest first. Process only actual contact, in chronological order.
+                        std::array<POINTER_PEN_INFO,256> history{};
+                        UINT32 count=static_cast<UINT32>(history.size());
+                        std::array<CanvasSample,256> samples{};std::size_t used=0;
+                        if(GetPointerPenInfoHistory(id,&count,history.data())){
+                            auto available=std::min<std::size_t>(count,history.size());
+                            while(available){
+                                const auto& entry=history[--available];
+                                if(entry.pointerInfo.pointerFlags&POINTER_FLAG_INCONTACT)samples[used++]=sample(entry);
+                            }
+                        }else if(pen.pointerInfo.pointerFlags&POINTER_FLAG_INCONTACT)samples[used++]=sample(pen);
+                        if(used)app->session->appendStroke(app->viewport(),std::span<const CanvasSample>(samples.data(),used));
+                        if(msg==WM_POINTERUP){app->session->endStroke();app->activePen=0;}
+                    }
+                    app->requestFrame();
+                }
+                return 0;
             }
             case WM_POINTERCAPTURECHANGED:
                 if(GET_POINTERID_WPARAM(wp)==app->activePen){app->activePen=0;app->session->cancelStroke();app->requestFrame();}
@@ -655,7 +704,12 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_ERASEBKGND:{
                 auto dc=reinterpret_cast<HDC>(wp);RECT r{};GetClientRect(hwnd,&r);FillRect(dc,&r,app->panelBrush);return 1;
             }
-            case WM_CLOSE:app->session->endStroke();if(app->discard()){app->closing=true;DestroyWindow(hwnd);}return 0;
+            case WM_CLOSE:
+                app->session->endStroke();
+                if(app->discard()){
+                    try{app->saveLocalBrushPrefs();}catch(const std::exception& e){app->error(e);}
+                    app->closing=true;DestroyWindow(hwnd);
+                }return 0;
             case WM_DESTROY:KillTimer(hwnd,1);PostQuitMessage(0);return 0;
             default:break;
         }

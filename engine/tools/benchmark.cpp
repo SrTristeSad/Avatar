@@ -50,6 +50,20 @@ int main(){
     measure("live brush",4,[&](int i){layer.appendPoint({720.f+20*i,1300.f+20*i,1});render();});
     layer.endStroke();
     std::cout<<"paint tiles: "<<layer.allocatedTileCount()<<", raster KiB: "<<layer.allocatedRasterBytes()/1024.0<<'\n';
+    // Isolate history operations from frame rendering, with the same input on both layers.
+    Layer cached(side,side,Blend::Normal),replayed(side,side,Blend::Normal);
+    replayed.setHistoryCacheBudget(0);
+    Brush ink{{150,20,80,255},24,.2f,.9f,false,false};
+    for(int i=0;i<100;++i){
+        float x=600.f+(i%20)*12,y=1200.f+(i/20)*15;
+        Stroke stroke{ink,{{x,y,1},{x+30,y+15,1}}};
+        cached.paint(stroke);replayed.paint(stroke);
+    }
+    measure("cached undo only",10,[&](int){cached.undo();});
+    measure("replayed undo only",10,[&](int){replayed.undo();});
+    measure("cached redo only",10,[&](int){cached.redo();});
+    measure("replayed redo only",10,[&](int){replayed.redo();});
+    std::cout<<"undo cache charged KiB: "<<cached.historyCacheBytes()/1024.0<<'\n';
     auto stats=engine.renderStats();
     std::cout<<"cached piece MiB: "<<stats.cachedPieceBytes/1048576.0
              <<", final frame MiB: "<<stats.cachedFrameBytes/1048576.0

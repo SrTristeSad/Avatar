@@ -356,21 +356,71 @@ Pixel detail::TiledRaster::at(int x,int y)const noexcept{
     const auto& block=blocks_[index(x,y)];
     return block?block->pixels[offset(x,y)]:Pixel{};
 }
+std::size_t detail::TiledRaster::Delta::bytes()const noexcept{
+    // Conservative: reserve two full block payloads per touched tile,
+    // even when a side is null or shared with another cached operation.
+    return changes.size()*(2*sizeof(Block)+sizeof(Change));
+}
+std::size_t detail::TiledRaster::recordingBytes()const noexcept{
+    return recording_?recording_->bytes():0;
+}
+void detail::TiledRaster::beginDelta(std::size_t budget){
+    recording_.reset();touched_.clear();
+    recordLimit_=budget/(2*sizeof(Block)+sizeof(Change));
+    if(budget&&recordLimit_){
+        touched_.resize(static_cast<std::size_t>(columns_)*rows_,0);
+        recording_.emplace();
+    }
+}
+void detail::TiledRaster::record(std::size_t idx,const std::shared_ptr<Block>& before){
+    if(!recording_||touched_[idx])return;
+    if(recording_->changes.size()>=recordLimit_){
+        recording_.reset();touched_.clear();return;
+    }
+    recording_->changes.push_back({idx,before,{}});
+    touched_[idx]=1;
+}
+std::optional<detail::TiledRaster::Delta> detail::TiledRaster::finishDelta(){
+    if(recording_)for(auto& change:recording_->changes)change.after=blocks_[change.index];
+    auto result=std::move(recording_);recording_.reset();touched_.clear();return result;
+}
+void detail::TiledRaster::refreshFlatBlock(std::size_t idx){
+    if(!flat_)return;
+    int x0=static_cast<int>(idx%columns_)*tileSize,y0=static_cast<int>(idx/columns_)*tileSize;
+    int w=std::min(tileSize,width_-x0),h=std::min(tileSize,height_-y0);
+    auto& block=blocks_[idx];
+    for(int y=0;y<h;++y){
+        auto* dest=flat_->data()+static_cast<std::size_t>(y0+y)*width_+x0;
+        if(block)std::copy_n(block->pixels.data()+y*tileSize,w,dest);
+        else std::fill_n(dest,w,Pixel{});
+    }
+}
+void detail::TiledRaster::applyDelta(const Delta& delta,bool forward){
+    if(delta.changes.empty())return;
+    if(blocks_.empty())blocks_.resize(static_cast<std::size_t>(columns_)*rows_);
+    for(const auto& change:delta.changes){
+        auto& block=blocks_[change.index];
+        const auto& next=forward?change.after:change.before;
+        if(block&&!next)--occupied_;
+        if(!block&&next)++occupied_;
+        block=next;
+        refreshFlatBlock(change.index);
+    }
+}
 void detail::TiledRaster::set(int x,int y,Pixel pixel){
     const bool nonzero=pixel!=Pixel{};
     if(blocks_.empty()){
         if(!nonzero)return;
         blocks_.resize(static_cast<std::size_t>(columns_)*rows_);
     }
-    auto& block=blocks_[index(x,y)];
-    if(!block){
-        if(!nonzero)return;
-        block=std::make_shared<Block>();++occupied_;
-    }
-    const auto pos=offset(x,y);
-    const auto previous=block->pixels[pos];
+    const auto idx=index(x,y),pos=offset(x,y);
+    auto& block=blocks_[idx];
+    const auto previous=block?block->pixels[pos]:Pixel{};
     if(previous==pixel)return;
-    if(block.use_count()!=1)block=std::make_shared<Block>(*block);
+    record(idx,block);
+    if(!block){
+        block=std::make_shared<Block>();++occupied_;
+    }else if(block.use_count()!=1)block=std::make_shared<Block>(*block);
     const bool wasNonzero=previous!=Pixel{};
     block->pixels[pos]=pixel;
     if(nonzero&&!wasNonzero)++block->nonzero;
@@ -421,12 +471,43 @@ void Layer::include(const Brush& brush,Point p){
                 std::min(raster_.height(),static_cast<int>(std::ceil(p.y+radius+1)))};
     affected_=unite(affected_,region);
 }
+void Layer::setHistoryCacheBudget(std::size_t bytes){
+    if(active_)throw std::logic_error("stroke active");
+    historyBudget_=bytes;trimHistoryCache();
+}
+void Layer::trimHistoryCache(){
+    while(!historyCache_.empty()&&(!historyBudget_||historyBytes_>historyBudget_-raster_.recordingBytes())){
+        auto it=historyCache_.begin();
+        historyBytes_-=it->second.delta.bytes();historyCache_.erase(it);
+    }
+}
+void Layer::beginDelta(){activeBefore_=affected_;raster_.beginDelta(historyBudget_);}
+void Layer::discardRedoDeltas(std::size_t index){
+    auto it=historyCache_.lower_bound(index);
+    while(it!=historyCache_.end()){
+        historyBytes_-=it->second.delta.bytes();it=historyCache_.erase(it);
+    }
+}
+void Layer::remember(std::size_t index,std::optional<detail::TiledRaster::Delta> delta,Rect before){
+    if(!delta||!historyBudget_)return;
+    auto cost=delta->bytes();
+    if(cost>historyBudget_)return;
+    auto it=historyCache_.find(index);
+    if(it!=historyCache_.end()){historyBytes_-=it->second.delta.bytes();historyCache_.erase(it);}
+    // Evict oldest cached operations before adding the new one.
+    while(!historyCache_.empty()&&historyBytes_>historyBudget_-cost){
+        auto first=historyCache_.begin();historyBytes_-=first->second.delta.bytes();historyCache_.erase(first);
+    }
+    historyCache_.emplace(index,CachedDelta{std::move(*delta),before,affected_});
+    historyBytes_+=cost;
+}
 void Layer::beginStroke(Brush brush,Point point){
     if(active_)throw std::logic_error("stroke already active");
     Stroke s{brush,{point}};validate(s,raster_.width(),raster_.height());
     std::size_t n=committedPoints_+1;
     if(history_.size()>=maxStrokes||n>maxPoints)throw std::length_error("layer painting history full");
-    active_=std::move(s);stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());changed();
+    beginDelta();active_=std::move(s);
+    stamp(raster_,active_->brush,active_->points.front());include(active_->brush,active_->points.front());trimHistoryCache();changed();
 }
 void Layer::appendPoint(Point point){
     if(!active_)throw std::logic_error("no active stroke");
@@ -434,25 +515,36 @@ void Layer::appendPoint(Point point){
     std::size_t n=committedPoints_+active_->points.size()+1;
     if(n>maxPoints)throw std::length_error("layer painting history full");
     Point prev=active_->points.back();active_->points.push_back(next.points.front());
-    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());changed();
+    segment(raster_,active_->brush,prev,active_->points.back());include(active_->brush,active_->points.back());trimHistoryCache();changed();
 }
 void Layer::endStroke(){
     if(!active_)throw std::logic_error("no active stroke");
-    history_.push_back(std::move(*active_));committedPoints_+=history_.back().points.size();active_.reset();redo_.clear();
+    auto index=history_.size();
+    history_.push_back(std::move(*active_));committedPoints_+=history_.back().points.size();active_.reset();
+    redo_.clear();discardRedoDeltas(index);
+    remember(index,raster_.finishDelta(),activeBefore_);
 }
-void Layer::cancelStroke(){if(active_){active_.reset();rebuild();}}
-
+void Layer::cancelStroke(){
+    if(!active_)return;
+    active_.reset();
+    if(auto delta=raster_.finishDelta()){
+        raster_.applyDelta(*delta,false);affected_=activeBefore_;
+        ++historyStats_.cachedCancel;changed();
+    }else{++historyStats_.replayedCancel;rebuild();}
+}
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");
     validate(s,raster_.width(),raster_.height());
     std::size_t points=s.points.size()+committedPoints_;
     if(history_.size()>=maxStrokes||points>maxPoints) throw std::length_error("layer painting history full");
+    const auto index=history_.size();
+    beginDelta();
     history_.push_back(std::move(s));
-    redo_.clear();
+    redo_.clear();discardRedoDeltas(index);
     committedPoints_=points;
     rasterize(raster_,history_.back());
     for(auto p:history_.back().points)include(history_.back().brush,p);
-    changed();
+    remember(index,raster_.finishDelta(),activeBefore_);changed();
 }
 void Layer::rebuild() {
     raster_.clear();affected_={};
@@ -461,13 +553,30 @@ void Layer::rebuild() {
 }
 bool Layer::undo(){
     if(active_)throw std::logic_error("stroke active");
-    if(history_.empty()) return false;
-    committedPoints_-=history_.back().points.size();redo_.push_back(std::move(history_.back())); history_.pop_back(); rebuild(); return true;
+    if(history_.empty())return false;
+    auto index=history_.size()-1;
+    const auto points=history_.back().points.size();
+    redo_.push_back(std::move(history_.back()));history_.pop_back();committedPoints_-=points;
+    if(auto it=historyCache_.find(index);it!=historyCache_.end()){
+        raster_.applyDelta(it->second.delta,false);affected_=it->second.before;
+        ++historyStats_.cachedUndo;changed();
+    }else{++historyStats_.replayedUndo;rebuild();}
+    return true;
 }
 bool Layer::redo(){
     if(active_)throw std::logic_error("stroke active");
-    if(redo_.empty()) return false;
-    history_.push_back(std::move(redo_.back())); redo_.pop_back();committedPoints_+=history_.back().points.size(); rasterize(raster_,history_.back());for(auto p:history_.back().points)include(history_.back().brush,p);changed(); return true;
+    if(redo_.empty())return false;
+    auto index=history_.size();
+    history_.push_back(std::move(redo_.back()));redo_.pop_back();committedPoints_+=history_.back().points.size();
+    if(auto it=historyCache_.find(index);it!=historyCache_.end()){
+        raster_.applyDelta(it->second.delta,true);affected_=it->second.after;
+        ++historyStats_.cachedRedo;
+    }else{
+        beginDelta();rasterize(raster_,history_.back());
+        for(auto p:history_.back().points)include(history_.back().brush,p);
+        remember(index,raster_.finishDelta(),activeBefore_);++historyStats_.replayedRedo;
+    }
+    changed();return true;
 }
 Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(source)),editableMask_(std::move(mask)){
     validateMask(source_,editableMask_);

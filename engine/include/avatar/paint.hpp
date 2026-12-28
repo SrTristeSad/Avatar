@@ -102,6 +102,7 @@ namespace detail {
 // Sparse, fixed-size pixel blocks. The optional flat view exists only for
 // compatibility with callers explicitly requesting Layer::raster().
 class TiledRaster {
+    struct Block;
 public:
     static constexpr int tileSize=64;
     TiledRaster(int width,int height);
@@ -114,6 +115,18 @@ public:
     std::size_t allocatedBytes() const noexcept;
     std::size_t tileCount() const noexcept{return occupied_;}
     std::vector<Rect> tileBounds() const;
+    struct Change{
+        std::size_t index{};
+        std::shared_ptr<Block> before,after;
+    };
+    struct Delta{
+        std::vector<Change> changes;
+        std::size_t bytes() const noexcept;
+    };
+    void beginDelta(std::size_t budget);
+    std::optional<Delta> finishDelta();
+    void applyDelta(const Delta& delta,bool forward);
+    std::size_t recordingBytes() const noexcept;
 private:
     struct Block {
         std::array<Pixel,tileSize*tileSize> pixels{};
@@ -126,8 +139,17 @@ private:
     std::vector<std::shared_ptr<Block>> blocks_;
     std::size_t occupied_{};
     mutable std::optional<Image> flat_;
+    std::optional<Delta> recording_;
+    std::vector<std::uint8_t> touched_;
+    std::size_t recordLimit_{};
+    void record(std::size_t index,const std::shared_ptr<Block>& before);
+    void refreshFlatBlock(std::size_t index);
 };
 } // namespace detail
+
+struct HistoryStats {
+    std::size_t cachedUndo{},cachedRedo{},replayedUndo{},replayedRedo{},cachedCancel{},replayedCancel{};
+};
 
 class Layer {
 public:
@@ -150,6 +172,11 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
+    // Cache only changes to blocks; eviction never removes editable strokes.
+    void setHistoryCacheBudget(std::size_t bytes);
+    std::size_t historyCacheBudget() const noexcept{return historyBudget_;}
+    std::size_t historyCacheBytes() const noexcept{return historyBytes_+raster_.recordingBytes();}
+    HistoryStats historyStats() const noexcept{return historyStats_;}
     // Full-size compatibility view, allocated only when explicitly requested.
     const Image& raster() const;
     Pixel pixelAt(int x,int y) const; // Read a pixel without a full-size view.
@@ -161,6 +188,11 @@ public:
 
 private:
     void rebuild();
+    void beginDelta();
+    void remember(std::size_t index,std::optional<detail::TiledRaster::Delta> delta,Rect before);
+    void discardRedoDeltas(std::size_t index);
+    void trimHistoryCache();
+    struct CachedDelta{detail::TiledRaster::Delta delta;Rect before,after;};
     void include(const Brush& brush,Point point);
     void changed() noexcept;
     friend class Piece;
@@ -170,6 +202,10 @@ private:
     bool visible_{true};
     std::vector<Stroke> history_, redo_;
     std::optional<Stroke> active_;
+    std::map<std::size_t,CachedDelta> historyCache_;
+    std::size_t historyBudget_{4*1024*1024},historyBytes_{};
+    HistoryStats historyStats_;
+    Rect activeBefore_;
     Rect affected_;
     std::size_t committedPoints_{};
     std::uint64_t revision_{};

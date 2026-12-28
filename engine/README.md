@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 8, 0.8.0)
+# Avatar Studio Native — núcleo C++ (etapa 9, 0.9.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -388,8 +388,8 @@ O raster de cada camada foi substituído por blocos de 64 × 64 pixels RGBA8
 (16 KiB por bloco). Uma camada vazia não reserva pixels. O motor cria
 somente os blocos que recebem pixels não nulos, mantendo a mesma composição
 e arredondamento dos traços da versão 0.7.0. Eraser libera automaticamente
-um bloco quando todos os pixels zeram; undo e cancelamento liberam os blocos
-e reproduzem os traços restantes. Redo restaura os blocos necessários.
+um bloco quando todos os pixels zeram; os blocos necessários são restaurados
+por undo/redo. A etapa 9 acrescenta cache incremental ao histórico.
 
 O renderizador aplica os blocos existentes diretamente sobre o material
 recolorido, sem construir uma imagem integral da camada. Em camadas sem
@@ -422,17 +422,52 @@ metadados. Cópias compartilham blocos até que um deles seja alterado
 compartilhamento. Não houve alteração no formato de projeto avatar-native-3;
 os blocos são reconstruídos a partir dos traços armazenados.
 
+## Histórico incremental de pintura (etapa 9)
+
+Cada traço captura referências aos blocos realmente modificados antes e depois
+da operação. O copy-on-write preserva os pixels anteriores sem duplicar a camada
+inteira. Desfazer, refazer e cancelar um traço em andamento trocam apenas os
+blocos afetados quando a diferença está disponível. A imagem de compatibilidade
+raster(), se materializada pelo chamador, atualiza apenas esses blocos.
+
+- setHistoryCacheBudget(bytes): limite lógico por camada, padrão 4 MiB.
+  Zero desativa o cache, mas não desativa undo/redo.
+- historyCacheBytes(): custo conservador das diferenças, contando dois blocos
+  por bloco alterado (mesmo se vazios ou compartilhados) e seus registros.
+- historyStats(): contadores de undo, redo e cancelamento atendidos pelo cache
+  ou pela reprodução dos traços.
+- Operações antigas são removidas do cache quando o limite é atingido. Traços
+  grandes demais ou alterações sem diferença disponível usam reprodução
+  determinística, sem perda de histórico.
+- Uma nova pintura após undo descarta a ramificação de redo; cancelar uma
+  pintura em andamento conserva essa ramificação.
+
+A soma de diferenças confirmadas e do traço ativo respeita o limite lógico
+ao concluir cada operação de entrada. Durante o cálculo de um segmento pode
+haver armazenamento temporário adicional de até outro limite do cache.
+O limite é por camada, não global, e não inclui raster ativo, imagens de
+compatibilidade, histórico de pontos, catálogo ou cache de renderização.
+Mantêm-se os limites existentes de 600 traços e 12.000 pontos por camada.
+
+O arquivo avatar-native-3 não mudou: as diferenças são caches temporários,
+não dados de projeto. O histórico de traços restaurado continua editável;
+o redo da sessão não é persistido. O teste avatar_history_test compara
+pixel a pixel o caminho incremental com o cache desativado, incluindo
+pincéis importados, borracha, cancelamento, bifurcação, evicção e fallback.
+avatar_benchmark mede o custo de undo/redo separadamente da renderização.
+
 ## Próximas migrações
 
-1. Otimizar undo/redo incremental, avaliar componentes adicionais do Krita
-   e aceleração de efeitos.
+1. Estudar aceleração de efeitos, integração adicional de componentes
+   do Krita e gerenciamento global da memória.
 2. Interface C++ com controles de desenho, efeitos, paleta e projetos,
    incluindo integração do driver de caneta.
 3. Validar e compilar no Windows com o acervo real.
 
 Limitações: o raster integral só é materializado mediante a API raster();
-originais de peças editadas ficam residentes e o undo ainda reproduz os
-traços restantes. Os caches não são um limite da memória total do processo.
+originais de peças editadas ficam residentes e o undo de operações fora
+do cache ainda reproduz os traços restantes. Os caches não são um limite
+da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
 de pincéis do Krita e o build CMake/MSVC ainda não foram integrados/testados.

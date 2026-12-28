@@ -117,7 +117,12 @@ enum class SelectionMode { Replace, Add, Subtract, Intersect };
 SelectionPtr rectangleSelection(int width,int height,Rect area);
 SelectionPtr combineSelection(SelectionPtr current,SelectionPtr incoming,SelectionMode mode);
 SelectionPtr invertSelection(const SelectionMask& mask);
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; };
+SelectionPtr polygonSelection(int width,int height,std::span<const Point> polygon);
+Rect selectionBounds(const SelectionMask& mask)noexcept;
+struct SelectionTransform { float dx{},dy{},angle{},scaleX{1},scaleY{1}; };
+SelectionPtr transformedSelection(const SelectionMask& mask,SelectionTransform transform);
+std::vector<Point> transformOutline(const SelectionMask& mask,SelectionTransform transform);
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -201,6 +206,7 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
+    bool transformSelection(SelectionPtr selection,SelectionTransform transform);
     bool canUndo() const noexcept{return !history_.empty();}
     bool canRedo() const noexcept{return !redo_.empty();}
     // Cache only changes to blocks; eviction never removes editable strokes.

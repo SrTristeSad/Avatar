@@ -236,32 +236,53 @@ bool EditorSession::wandAt(Rect viewport,int x,int y){
     selection_=combineSelection(selection_,std::move(incoming),selectionMode_);return true;
 }
 void EditorSession::setPaintTool(PaintTool tool){
-    if(tool<PaintTool::Freehand||tool>PaintTool::MagicWand)throw std::invalid_argument("invalid paint tool");
+    if(tool<PaintTool::Freehand||tool>PaintTool::TransformMove)throw std::invalid_argument("invalid paint tool");
     cancelStroke();paintTool_=tool;
 }
 std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return {};
+    if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
+    if(paintTool_==PaintTool::TransformMove)return transformOutline(*pendingShape_->selection,
+        {std::round(pendingShape_->end.x-pendingShape_->start.x),std::round(pendingShape_->end.y-pendingShape_->start.y)});
     return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_,pendingShape_->start,pendingShape_->end);
 }
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
-    bool selecting=paintTool_==PaintTool::SelectRectangle;
+    bool selecting=paintTool_==PaintTool::SelectRectangle||paintTool_==PaintTool::Lasso;
     if(!selecting&&(!layerVisible()||(selection_&&!selection_->pixelCount())))return false;
     auto p=point(viewport,x,y,pressure);
     if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill||paintTool_==PaintTool::MagicWand)return false;
+    if(paintTool_==PaintTool::TransformMove&&(!selection_||!selection_->contains(static_cast<int>(p.x),static_cast<int>(p.y))))return false;
+    if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};return true;
     }
     auto& target=layer();target.beginStroke(brush_,p,selection_);strokeLayer_=&target;
     return true;
 }
+void EditorSession::appendLasso(Point p){
+    if(!lassoPath_.empty()&&std::hypot(p.x-lassoPath_.back().x,p.y-lassoPath_.back().y)<.5f)return;
+    if(lassoPath_.size()>=4096){
+        std::vector<Point> reduced;reduced.reserve(2049);
+        for(std::size_t i=0;i<lassoPath_.size();i+=2)reduced.push_back(lassoPath_[i]);
+        reduced.push_back(lassoPath_.back());lassoPath_=std::move(reduced);
+    }
+    lassoPath_.push_back(p);
+}
+bool EditorSession::transformCurrentSelection(SelectionTransform transform){
+    if(strokeActive()||!canPaint()||!layerVisible()||!selection_||!selection_->pixelCount()||!existingLayer())return false;
+    auto next=transformedSelection(*selection_,transform);
+    if(!layer().transformSelection(selection_,transform))return false;
+    selection_=std::move(next);markDirty();return true;
+}
 void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
     if(viewport.empty())return;
-    if(pendingShape_)pendingShape_->end=point(viewport,x,y,pressure);
+    if(pendingShape_){pendingShape_->end=point(viewport,x,y,pressure);if(paintTool_==PaintTool::Lasso)appendLasso(pendingShape_->end);}
     else if(strokeLayer_)strokeLayer_->appendPoint(point(viewport,x,y,pressure));
 }
 void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> samples){
     if(viewport.empty()||samples.empty())return;
+    if(pendingShape_&&paintTool_==PaintTool::Lasso){for(auto sample:samples)appendStroke(viewport,sample.x,sample.y,sample.pressure);return;}
     if(pendingShape_){auto sample=samples.back();pendingShape_->end=point(viewport,sample.x,sample.y,sample.pressure);return;}
     if(!strokeLayer_)return;
     std::vector<Point> points;points.reserve(samples.size());
@@ -270,7 +291,14 @@ void EditorSession::appendStroke(Rect viewport,std::span<const CanvasSample> sam
 }
 void EditorSession::endStroke(){
     if(pendingShape_){
-        if(paintTool_==PaintTool::SelectRectangle){
+        if(paintTool_==PaintTool::Lasso){
+            int size=engine_.canvasSize();auto incoming=polygonSelection(size,size,lassoPath_);
+            selection_=combineSelection(selection_,std::move(incoming),selectionMode_);
+            pendingShape_.reset();lassoPath_.clear();
+        }else if(paintTool_==PaintTool::TransformMove){
+            auto a=pendingShape_->start,b=pendingShape_->end;pendingShape_.reset();
+            transformCurrentSelection({std::round(b.x-a.x),std::round(b.y-a.y)});
+        }else if(paintTool_==PaintTool::SelectRectangle){
             auto a=pendingShape_->start,b=pendingShape_->end;int size=engine_.canvasSize();
             Rect area{static_cast<int>(std::floor(std::min(a.x,b.x))),static_cast<int>(std::floor(std::min(a.y,b.y))),
                       static_cast<int>(std::ceil(std::max(a.x,b.x))),static_cast<int>(std::ceil(std::max(a.y,b.y)))};
@@ -283,7 +311,7 @@ void EditorSession::endStroke(){
     }else if(strokeLayer_){strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
 }
 void EditorSession::cancelStroke(){
-    pendingShape_.reset();
+    pendingShape_.reset();lassoPath_.clear();
     if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}
 }
 bool EditorSession::undo(){cancelStroke();if(!canPaint()||!canUndo())return false;bool result=layer().undo();if(result)markDirty();return result;}

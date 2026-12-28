@@ -26,7 +26,7 @@ enum class EyeSide { Left, Right };
 const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
-enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand };
+enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand, Lasso, TransformMove };
 // Geometric tools produce ordinary editable strokes in native pixel coordinates.
 std::vector<Point> shapePath(PaintTool tool,Point start,Point end);
 
@@ -73,6 +73,7 @@ public:
     SelectionMode selectionMode()const noexcept{return selectionMode_;}
     void setSelectionMode(SelectionMode mode);
     bool wandAt(Rect viewport,int x,int y);
+    bool transformCurrentSelection(SelectionTransform transform);
     void selectAll();
     void clearSelection();
     void invertCurrentSelection();
@@ -132,6 +133,8 @@ private:
     SelectionPtr selection_;
     struct PendingShape { Brush brush;Point start,end;SelectionPtr selection; };
     std::optional<PendingShape> pendingShape_;
+    std::vector<Point> lassoPath_;
+    void appendLasso(Point p);
     Layer* strokeLayer_{};
     bool dirty_{false};
     struct Thumb{std::filesystem::path path;int size;Image image;std::uint64_t used;};

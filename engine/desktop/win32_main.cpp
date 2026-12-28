@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -91,6 +91,7 @@ struct App{
     HINSTANCE instance{};HWND window{},canvas{},status{};HFONT font{};
     HBRUSH bgBrush{},panelBrush{};std::unique_ptr<EditorSession> session;
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
+    SelectionTransform transformSettings;
     int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
     std::optional<Image> brushPreviewImage;
     CanvasViewport view;
@@ -206,8 +207,8 @@ struct App{
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
-        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção"})item(PaintToolBox,t);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -249,6 +250,15 @@ struct App{
         button(ClearSelectionBtn,24,12,359,308,L"Desmarcar (Ctrl+D)");
         add(SelectionInfo,24,12,402,308,19,L"STATIC",L"Sem seleção",SS_LEFT);
         label(24,12,428,308,L"Use o pincel ou balde dentro da região.");
+        label(25,12,171,308,L"Arraste com Mover seleção para deslocar.");
+        slider(TransformAngle,25,203,L"Rotação (-180° a 180°)",360);
+        slider(TransformScaleX,25,255,L"Escala horizontal (10–400%)",390);
+        slider(TransformScaleY,25,307,L"Escala vertical (10–400%)",390);
+        add(TransformInfo,25,12,359,308,19,L"STATIC",L"",SS_LEFT);
+        button(TransformApply,25,12,388,150,L"Aplicar");
+        button(TransformReset,25,170,388,150,L"Restaurar");
+        label(25,12,430,308,L"Transforma a pintura do canal ativo.");
+        label(25,12,453,308,L"Prévia do contorno; centro da seleção fixo.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -412,11 +422,23 @@ struct App{
         EnableWindow(control(Undo),session->canPaint()&&session->canUndo());
         EnableWindow(control(Redo),session->canPaint()&&session->canRedo());
     }
+    void syncTransform(){
+        auto& t=transformSettings;
+        slide(TransformAngle,static_cast<int>(std::lround(t.angle))+180);
+        slide(TransformScaleX,static_cast<int>(std::lround(t.scaleX*100))-10);
+        slide(TransformScaleY,static_cast<int>(std::lround(t.scaleY*100))-10);
+        setText(TransformInfo,std::to_wstring(static_cast<int>(t.angle))+L"°  |  "+
+            std::to_wstring(static_cast<int>(std::lround(t.scaleX*100)))+L"% × "+
+            std::to_wstring(static_cast<int>(std::lround(t.scaleY*100)))+L"%");
+    }
     void syncSelection(){
         const auto& mask=session->selection();
         setText(SelectionInfo,mask?L"Selecionados: "+std::to_wstring(mask->pixelCount())+L" pixels":L"Sem seleção (pintura livre)");
         EnableWindow(control(ClearSelectionBtn),static_cast<bool>(mask));
         EnableWindow(control(InvertSelectionBtn),static_cast<bool>(mask));
+        bool enabled=mask&&mask->pixelCount()&&session->canPaint()&&session->layerVisible();
+        for(int id:{TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset})EnableWindow(control(id),enabled);
+        syncTransform();
     }
     void syncPaint(){
         choose(PaintToolBox,static_cast<int>(session->paintTool()));
@@ -539,8 +561,10 @@ struct App{
             DrawTextW(dc,L"Selecione a pasta de artes",-1,&frame,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }
         drawSelection(dc,view);
-        if(session->shapeActive()){
-            auto path=session->shapePreview();
+        bool transformGuide=tab==2&&paintPanel==5&&session->selection()&&
+            (transformSettings.angle!=0||transformSettings.scaleX!=1||transformSettings.scaleY!=1);
+        if(session->shapeActive()||transformGuide){
+            auto path=session->shapeActive()?session->shapePreview():transformOutline(*session->selection(),transformSettings);
             std::vector<POINT> screen;screen.reserve(path.size());
             double scale=view.width()/static_cast<double>(session->engine().canvasSize());
             for(auto p:path)screen.push_back({view.x0+static_cast<LONG>(std::lround(p.x*scale)),view.y0+static_cast<LONG>(std::lround(p.y*scale))});
@@ -580,7 +604,8 @@ struct App{
                 case PaintToolBox:
                     session->setPaintTool(static_cast<PaintTool>(n));
                     if(session->paintTool()==PaintTool::Fill)paintPanel=3;
-                    else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand)paintPanel=4;
+                    else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand||session->paintTool()==PaintTool::Lasso)paintPanel=4;
+                    else if(session->paintTool()==PaintTool::TransformMove)paintPanel=5;
                     else if(paintPanel>=3)paintPanel=0;
                     choose(PaintPanel,paintPanel);layout();syncPaint();return;
                 case PaintPanel:paintPanel=n;layout();syncPaint();return;
@@ -664,6 +689,11 @@ struct App{
             case Random:session->clearSelection();e.randomize();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
+            case TransformApply:
+                if(session->transformCurrentSelection(transformSettings)){transformSettings={};syncSelection();requestFrame();}
+                else MessageBeep(MB_OK);
+                InvalidateRect(canvas,nullptr,FALSE);return;
+            case TransformReset:transformSettings={};syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
             case SelectAllBtn:session->selectAll();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
             case InvertSelectionBtn:session->invertCurrentSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
             case ClearSelectionBtn:session->clearSelection();syncSelection();InvalidateRect(canvas,nullptr,FALSE);return;
@@ -698,6 +728,9 @@ struct App{
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
             case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
+            case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
+            case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
+            case TransformScaleY:transformSettings.scaleY=(n+10)/100.f;syncTransform();InvalidateRect(canvas,nullptr,FALSE);return;
             case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
             case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;

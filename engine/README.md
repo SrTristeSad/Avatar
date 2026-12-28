@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 19, 0.19.0)
+# Avatar Studio Native — núcleo C++ (etapa 20, 0.20.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -756,10 +756,40 @@ com uma mesa digitalizadora e driver Windows Ink.
   e borracha, varinha, balde e replay, além de reabertura de projeto com
   pincéis, estampas, seleção compartilhada e preenchimento.
 
+## Laço e transformação raster (etapa 20)
+
+- Ferramenta Laço: captura do caminho livre com mouse ou caneta,
+  preenchimento par/ímpar por linhas de varredura e as mesmas quatro
+  operações booleanas. O caminho tem até 4.096 amostras (reduzidas
+  progressivamente em traçados longos).
+- Mover seleção: arraste a partir de um pixel selecionado. Painel
+  Transformar aplica rotação de -180° a 180° e escala independente de
+  10–400% em torno do centro dos limites da seleção. O contorno dos
+  limites é exibido antes de confirmar; os pixels mudam ao soltar
+  o arraste ou ao pressionar Aplicar.
+- Transformação afim por amostragem inversa de vizinho mais próximo.
+  Copia apenas os pixels selecionados do canal ativo antes de limpar
+  a origem; preserva pintura fora da origem, compondo sobre o destino.
+  A seleção acompanha a operação. O original e os demais canais da
+  peça não mudam. A composição ainda respeita a máscara da peça;
+  os pixels fora do canvas são descartados. Não há edição vetorial,
+  interpolação suave ou prévia dos pixels transformados em tempo real.
+- A operação entra no histórico do canal como um único passo, com
+  undo/redo por diferenças de tiles ou replay. Desfazer/refazer não
+  altera a seleção temporária de interface. Limite de 16 megapixels
+  no retângulo de origem e 65.536 segmentos na máscara de destino.
+- Projetos com transformações usam avatar-native-6 e registram parâmetros
+  e referência à máscara, sem duplicar uma imagem raster no arquivo.
+  Leitura dos formatos 1–6; sem transformação, conserva a regra 3–5.
+  Versões anteriores não leem o formato 6.
+- Testes sintéticos cobrem laço côncavo, deslocamento com sobreposição,
+  rotação, escala, recorte, transparência, histórico e reabertura v6
+  com traços, estampas e preenchimentos das versões anteriores.
+
 ## Próximas migrações
 
-1. Laço e refinamento das seleções, operações de movimentação e
-   transformação da pintura.
+1. Refinamento de seleção, interpolação suave e prévia de transformação
+   dos pixels antes da confirmação.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -769,4 +799,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 18 passou no CI; a etapa 19 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 19 passou no CI; a etapa 20 requer nova compilação e validação visual.

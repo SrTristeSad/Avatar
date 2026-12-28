@@ -200,7 +200,53 @@ void segment(detail::TiledRaster& target,const Brush& brush,Point a,Point b,cons
         stamp(target,brush,{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.pressure+(b.pressure-a.pressure)*t},selection);
     }
 }
+SelectionTransform checkedTransform(SelectionTransform t){
+    if(!std::isfinite(t.dx)||!std::isfinite(t.dy)||!std::isfinite(t.angle)||
+       !std::isfinite(t.scaleX)||!std::isfinite(t.scaleY)||std::abs(t.dx)>8192||std::abs(t.dy)>8192||
+       t.scaleX<.1f||t.scaleX>4||t.scaleY<.1f||t.scaleY>4)throw std::invalid_argument("invalid selection transform");
+    t.angle=std::fmod(t.angle,360.f);return t;
+}
+struct TransformMap{
+    Rect source;SelectionTransform t;double cx{},cy{},c{},s{};
+    TransformMap(const SelectionMask& mask,SelectionTransform value):source(selectionBounds(mask)),t(checkedTransform(value)){
+        cx=(source.x0+source.x1)*.5;cy=(source.y0+source.y1)*.5;
+        double a=t.angle*3.14159265358979323846/180;
+        auto snap=[](double v){return std::abs(v)<1e-12?0.0:std::abs(v-1)<1e-12?1.0:std::abs(v+1)<1e-12?-1.0:v;};
+        c=snap(std::cos(a));s=snap(std::sin(a));
+    }
+    Point forward(double x,double y)const{
+        x=(x-cx)*t.scaleX;y=(y-cy)*t.scaleY;
+        return {static_cast<float>(cx+t.dx+x*c-y*s),static_cast<float>(cy+t.dy+x*s+y*c),1};
+    }
+    std::pair<int,int> inverse(int x,int y)const{
+        double u=x+.5-cx-t.dx,v=y+.5-cy-t.dy;
+        return {static_cast<int>(std::floor(cx+(u*c+v*s)/t.scaleX)),static_cast<int>(std::floor(cy+(-u*s+v*c)/t.scaleY))};
+    }
+    Rect destination(int w,int h)const{
+        if(source.empty())return {};
+        auto a=forward(source.x0,source.y0),b=forward(source.x1,source.y0),d=forward(source.x0,source.y1),e=forward(source.x1,source.y1);
+        return {std::clamp(static_cast<int>(std::floor(std::min({a.x,b.x,d.x,e.x}))),0,w),
+                std::clamp(static_cast<int>(std::floor(std::min({a.y,b.y,d.y,e.y}))),0,h),
+                std::clamp(static_cast<int>(std::ceil(std::max({a.x,b.x,d.x,e.x}))),0,w),
+                std::clamp(static_cast<int>(std::ceil(std::max({a.y,b.y,d.y,e.y}))),0,h)};
+    }
+};
+void rasterizeTransform(detail::TiledRaster& target,const Stroke& stroke){
+    const auto& selected=*stroke.selection;TransformMap map(selected,*stroke.transform);
+    auto destination=transformedSelection(selected,*stroke.transform);
+    auto bounds=map.source;
+    // Copy only the bounded original selection before altering overlapping pixels.
+    Image cut(bounds.width(),bounds.height());
+    for(auto run:selected.spans())for(int x=run.x0;x<run.x1;++x)cut.at(x-bounds.x0,run.y-bounds.y0)=target.at(x,run.y);
+    for(auto run:selected.spans())for(int x=run.x0;x<run.x1;++x)target.set(x,run.y,{});
+    for(auto run:destination->spans())for(int x=run.x0;x<run.x1;++x){
+        auto [sx,sy]=map.inverse(x,run.y);
+        auto p=cut.at(sx-bounds.x0,sy-bounds.y0);
+        if(p.a)target.set(x,run.y,over(target.at(x,run.y),p,1));
+    }
+}
 void rasterize(detail::TiledRaster& target,const Stroke& s){
+    if(s.transform){rasterizeTransform(target,s);return;}
     if(!s.fill.empty()){
         for(auto run:s.fill)for(int x=run.x0;x<run.x1;++x){
             auto p=target.at(x,run.y);
@@ -240,6 +286,14 @@ void validate(Stroke& s,int width,int height){
     s.brush=checkedBrush(s.brush);
     if(s.selection&&(s.selection->width()!=width||s.selection->height()!=height||!s.selection->pixelCount()))
         throw std::invalid_argument("invalid stroke selection");
+    if(s.transform){
+        if(!s.selection||!s.points.empty()||!s.fill.empty()||s.brush.image.get())throw std::invalid_argument("invalid transform operation");
+        *s.transform=checkedTransform(*s.transform);
+        auto bounds=selectionBounds(*s.selection);
+        if(static_cast<std::uint64_t>(bounds.width())*bounds.height()>16*1024*1024)throw std::length_error("selection transform area too large");
+        // Validate destination fragmentation before history or pixels are modified.
+        (void)transformedSelection(*s.selection,*s.transform);return;
+    }
     if(!s.fill.empty()){
         if(!s.points.empty()||s.fill.size()>maxFillSpans||s.brush.image.get()||s.selection)throw std::invalid_argument("invalid fill operation");
         FillSpan prev{-1,0,0};
@@ -550,6 +604,52 @@ SelectionPtr invertSelection(const SelectionMask& mask){
     SelectionPtr view(&mask,[](const SelectionMask*){});
     return combineSelection(std::move(full),std::move(view),SelectionMode::Subtract);
 }
+Rect selectionBounds(const SelectionMask& mask)noexcept{
+    Rect r{};for(auto run:mask.spans())r=unite(r,{run.x0,run.y,run.x1,run.y+1});return r;
+}
+SelectionPtr polygonSelection(int w,int h,std::span<const Point> polygon){
+    if(w<1||w>8192||h<1||h>8192||polygon.size()>4096)throw std::invalid_argument("invalid lasso");
+    for(auto p:polygon)if(!std::isfinite(p.x)||!std::isfinite(p.y)||p.x<0||p.y<0||p.x>w||p.y>h)throw std::invalid_argument("invalid lasso point");
+    std::vector<FillSpan> runs;
+    if(polygon.size()>=3){
+        float minY=polygon.front().y,maxY=minY;
+        for(auto p:polygon){minY=std::min(minY,p.y);maxY=std::max(maxY,p.y);}
+        std::vector<double> crossings;crossings.reserve(polygon.size());
+        for(int y=std::max(0,static_cast<int>(std::floor(minY)));y<std::min(h,static_cast<int>(std::ceil(maxY)));++y){
+            crossings.clear();double scan=y+.5;
+            for(std::size_t i=0,j=polygon.size()-1;i<polygon.size();j=i++){
+                auto a=polygon[j],b=polygon[i];
+                if((a.y>scan)==(b.y>scan))continue;
+                crossings.push_back(a.x+(scan-a.y)*(b.x-a.x)/(b.y-a.y));
+            }
+            std::sort(crossings.begin(),crossings.end());
+            for(std::size_t i=1;i<crossings.size();i+=2){
+                int x0=std::clamp(static_cast<int>(std::ceil(crossings[i-1]-.5)),0,w),x1=std::clamp(static_cast<int>(std::ceil(crossings[i]-.5)),0,w);
+                if(x0>=x1)continue;
+                if(!runs.empty()&&runs.back().y==y&&runs.back().x1==x0)runs.back().x1=x1;
+                else{if(runs.size()>=maxFillSpans)throw std::length_error("lasso too fragmented");runs.push_back({y,x0,x1});}
+            }
+        }
+    }
+    return std::make_shared<SelectionMask>(w,h,std::move(runs));
+}
+SelectionPtr transformedSelection(const SelectionMask& mask,SelectionTransform t){
+    TransformMap mapping(mask,t);auto area=mapping.destination(mask.width(),mask.height());
+    std::vector<FillSpan> runs;
+    auto contains=[&](int x,int y){auto [sx,sy]=mapping.inverse(x,y);return mask.contains(sx,sy);};
+    for(int y=area.y0;y<area.y1;++y)for(int x=area.x0;x<area.x1;){
+        if(!contains(x,y)){++x;continue;}
+        int start=x++;while(x<area.x1&&contains(x,y))++x;
+        if(runs.size()>=maxFillSpans)throw std::length_error("transformed selection too fragmented");
+        runs.push_back({y,start,x});
+    }
+    return std::make_shared<SelectionMask>(mask.width(),mask.height(),std::move(runs));
+}
+std::vector<Point> transformOutline(const SelectionMask& mask,SelectionTransform t){
+    TransformMap m(mask,t);auto b=m.source;if(b.empty())return {};
+    auto a=m.forward(b.x0,b.y0);
+    return {a,m.forward(b.x1,b.y0),m.forward(b.x1,b.y1),m.forward(b.x0,b.y1),a};
+}
 Layer::Layer(int w,int h,Blend b):raster_(w,h),blend_(b){changed();}
 const Image& Layer::raster()const{return raster_.snapshot();}
 Pixel Layer::pixelAt(int x,int y)const{
@@ -570,6 +670,11 @@ void Layer::include(const Brush& brush,Point p){
     affected_=unite(affected_,region);
 }
 void Layer::include(const Stroke& stroke){
+    if(stroke.transform){
+        TransformMap mapping(*stroke.selection,*stroke.transform);
+        affected_=unite(affected_,mapping.source);
+        affected_=unite(affected_,mapping.destination(raster_.width(),raster_.height()));
+    }
     for(auto p:stroke.points)include(stroke.brush,p);
     for(auto run:stroke.fill)affected_=unite(affected_,{run.x0,run.y,run.x1,run.y+1});
 }
@@ -665,6 +770,21 @@ void Layer::cancelStroke(){
         raster_.applyDelta(*delta,false);affected_=activeBefore_;
         ++historyStats_.cachedCancel;changed();
     }else{++historyStats_.replayedCancel;rebuild();}
+}
+bool Layer::transformSelection(SelectionPtr selection,SelectionTransform transform){
+    if(!selection||!selection->pixelCount())return false;
+    if(active_)throw std::logic_error("stroke active");
+    if(selection->width()!=raster_.width()||selection->height()!=raster_.height())throw std::invalid_argument("selection canvas mismatch");
+    transform=checkedTransform(transform);
+    if(transform.dx==0&&transform.dy==0&&transform.angle==0&&transform.scaleX==1&&transform.scaleY==1)return false;
+    bool painted=false;
+    for(auto run:selection->spans()){
+        for(int x=run.x0;x<run.x1;++x)if(raster_.at(x,run.y).a){painted=true;break;}
+        if(painted)break;
+    }
+    if(!painted)return false;
+    Stroke operation;operation.selection=std::move(selection);operation.transform=transform;
+    paint(std::move(operation));return true;
 }
 void Layer::paint(Stroke s) {
     if(active_)throw std::logic_error("stroke already active");

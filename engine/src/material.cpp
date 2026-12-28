@@ -1,37 +1,20 @@
 #include "avatar/character.hpp"
+#include "visual_math.hpp"
+#include <optional>
 
 #include <algorithm>
 #include <cmath>
 
 namespace avatar {
 namespace {
-struct V {
-    float r,g,b;
-    V operator+(V o) const {return {r+o.r,g+o.g,b+o.b};}
-    V operator-(V o) const {return {r-o.r,g-o.g,b-o.b};}
-    V operator*(float t) const {return {r*t,g*t,b*t};}
-};
-constexpr V white{1,1,1}, cyan{0,1,1}, grey{.502f,.502f,.502f};
-V from(Pixel p){return {p.r/255.f,p.g/255.f,p.b/255.f};}
-V rgb(int r,int g,int b){return {r/255.f,g/255.f,b/255.f};}
-float dot(V a,V b){return a.r*b.r+a.g*b.g+a.b*b.b;}
-float length(V v){return std::sqrt(dot(v,v));}
-float distance(V a,V b){return length(a-b);}
-float sum(V a){return a.r+a.g+a.b;}
-float maxc(V a){return std::max({a.r,a.g,a.b});}
-float minc(V a){return std::min({a.r,a.g,a.b});}
-float sat(float v){return std::clamp(v,0.f,1.f);}
-float smooth(float a,float b,float v){float t=sat((v-a)/(b-a));return t*t*(3-2*t);}
-V mix(V a,V b,float t){return a+(b-a)*t;}
-std::uint8_t byte(float x){return static_cast<std::uint8_t>(std::lround(sat(x)*255.f));}
-Pixel to(V v,std::uint8_t alpha){return {byte(v.r),byte(v.g),byte(v.b),alpha};}
+using namespace visual;
 float colorMask(V c,V k){return 1-smooth(.015f,.16f,distance(c,k));}
 float coverage(V c,V k){
     V ink=rgb(46,0,6),d=k-ink;
     float w=sat(dot(c-ink,d)/std::max(dot(d,d),.001f));
     return w*(1-smooth(.055f,.19f,distance(c,ink+d*w)));
 }
-V change(V q,V c,V k,V t){return q+(t-k)*std::max(colorMask(c,k),coverage(c,k));}
+V change(V q,V c,V k,V t){return clampColor(q+(t-k)*std::max(colorMask(c,k),coverage(c,k)));}
 void candidate(V c,V key,V target,V ink,float& best,V& q,float& material){
     V d=key-ink;
     float w=sat(dot(c-ink,d)/std::max(dot(d,d),.001f));
@@ -39,11 +22,8 @@ void candidate(V c,V key,V target,V ink,float& best,V& q,float& material){
     if(err>.115f||w<.025f||err>=best)return;
     best=err;q=mix(ink,target,w);material=w;
 }
-bool isHair(Category cat){return cat==Category::BackHair||cat==Category::FrontHair||cat==Category::CompleteHair;}
-bool isCloth(Category cat){return cat==Category::Outfit||cat==Category::Upper||cat==Category::Lower;}
-bool isFoot(Category cat){return cat==Category::Socks||cat==Category::Shoes;}
 }
-MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p){
+MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,const Palette& p,const VisualContext* visualContext){
     const bool full=mode==Mode::WholeBody;
     const bool hair=isHair(cat),cloth=isCloth(cat),foot=isFoot(cat),accessory=cat==Category::Accessory;
     const bool fold=full&&cat==Category::Lower&&ordinal<=2;
@@ -57,10 +37,15 @@ MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,cons
     V ink=full?(hair?rgb(97,67,106):V{0,0,0}):
                     hair?rgb(95,67,107):cloth?rgb(99,29,46):rgb(46,0,6);
     MaterialImage out{input,std::vector<std::uint8_t>(input.pixels().size())};
+    std::optional<Prepared> visual;
+    if(visualContext)visual=prepare(mode,cat,input,*visualContext);
     for(std::size_t i=0;i<input.pixels().size();++i){
         auto pixel=input.pixels()[i];
         if(!pixel.a)continue;
         V c=from(pixel),q=c;
+        vec2 uv;
+        if(visual)uv={(static_cast<float>(i%input.width())+.5f)/input.width(),
+                      (static_cast<float>(i/input.width())+.5f)/input.height()};
         float material=0,best=1;
         if(full&&cloth){
             bool red=c.r>.10f&&c.g<c.r*.16f&&c.b<c.r*.16f;
@@ -106,8 +91,9 @@ MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,cons
                 }
             }
         }else if(cat==Category::Eyes){
-            q=change(q,c,grey,white);
-            q=change(q,c,cyan,from(p.iris));
+            q=clampColor(change(q,c,grey,white));
+            V iris=visual?irisAt(uv,mode,ordinal,p,visual->options.eyes):from(p.iris);
+            q=clampColor(change(q,c,cyan,iris));
         }else if(cat==Category::Brows){
             V brow=from(p.linkBrows?p.hair:p.brow);
             q=change(q,c,{0,0,1},brow);
@@ -115,7 +101,8 @@ MaterialImage recolor(const Image& input,Mode mode,Category cat,int ordinal,cons
         }else if(cat==Category::Mouth){
             q=change(q,c,grey,white);
         }
-        if(!full){
+        if(visual)q=finishColor(q,c,material,uv,input,cat,p,primary,*visual);
+        else if(!full){
             float d=std::min({distance(c,rgb(46,0,6)),distance(c,rgb(95,67,107)),distance(c,rgb(99,29,46))});
             q=mix(q,c,1-smooth(.005f,.025f,d));
         }

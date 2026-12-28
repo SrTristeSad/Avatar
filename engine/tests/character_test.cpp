@@ -100,7 +100,14 @@ int main(){
     engine.setEffectsEnabled(true);
     engine.select(Category::Outfit,2);
     CHECK(engine.render().at(2,2)==blue);
+    engine.finish(Category::Outfit).textureStyle=3;
+    engine.finish(Category::Outfit).textureAmount=1;
+    CHECK(engine.render().at(2,2)!=blue);
+    engine.setEffectsEnabled(false);
+    CHECK(engine.render().at(2,2)==blue);
+    engine.setEffectsEnabled(true);
     engine.select(Category::Outfit,1);
+    CHECK(engine.finish(Category::Outfit).textureStyle==0);
     CHECK(engine.render().at(2,2)==green);
     engine.select(Category::Upper,1);
     CHECK(engine.selected(Category::Outfit)==0);
@@ -113,6 +120,9 @@ int main(){
     CHECK(engine.selected(Category::Accessory)==1);
     engine.switchMode(full);
     CHECK(engine.render().at(2,2)==green);
+    engine.select(Category::Outfit,2);
+    CHECK(engine.finish(Category::Outfit).textureStyle==3);
+    engine.select(Category::Outfit,1);
     CHECK(design.undo());
     CHECK(engine.render().at(2,2)==blue);
     CHECK(design.redo());

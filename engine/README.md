@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 2, 0.2.0)
+# Avatar Studio Native — núcleo C++ (etapa 3, 0.3.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView nesta etapa.
 A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
@@ -136,20 +136,67 @@ No Linux, use ./build/avatar_render com os mesmos argumentos.
 O destino deve ser uma pasta existente. O CLI informa se o corpo privado
 estiver ausente e não cria uma exportação vazia. O carregamento é sob demanda.
 
+## Acabamentos e íris (etapa 3)
+
+O código de shaders/paint.glsl e os limites dos catálogos em main.lua foram
+portados para funções C++ em iris.cpp e effects.cpp, sem dependência de Lua
+ou OpenGL. O cálculo utiliza os pixels e a silhueta originais (não mapas de
+normais). O núcleo oferece:
+
+- Luz e sombra 2D suave ou cel shading, recorte de luz, direção, largura,
+  intensidade, temperatura e sombras projetadas de cabelo e roupas.
+- Seis texturas de roupas/calçados/acessórios e três opções de pele e cabelo.
+- Contornos originais, personalizados ou derivados da cor do material;
+  olhos/boca podem ser incluídos separadamente. Sombra automática da mandíbula
+  permanece desativada; estampas vermelhas e metais protegidos mantêm a cor.
+- Rubor com intensidade/dispersão, sardas com tamanho/opacidade/semente.
+- 38 modelos de íris exibíveis e o ID 7 legado (coração), incluindo pupilas,
+  brilho, heterocromia e estilos independentes. irisPreview renderiza uma
+  miniatura circular usando a mesma função do personagem.
+- Efeitos globais e olhos independentes por catálogo; acabamento (textura,
+  escala, opacidade, sombra, luz de recorte e contorno) por peça selecionada.
+
+Exemplo de controle direto do núcleo:
+
+```cpp
+avatar::CharacterEngine engine("C:/Avatar");
+engine.switchMode(avatar::Mode::WholeBody);
+engine.effects().strength = .7f;
+engine.effects().cel = .25f;
+engine.effects().castStrength = .6f;
+engine.effects().angle = 315;
+engine.effects().gloss = .4f;
+engine.eyes().style = 3;
+engine.eyes().heterochromia = true;
+engine.eyes().rightStyle = 9;
+engine.palette().irisRight = {150,90,220,255};
+// Requer roupa completa selecionada e instalada:
+engine.finish(avatar::Category::Outfit).textureStyle = 2;
+engine.finish(avatar::Category::Outfit).textureAmount = .6f;
+engine.exportPng("C:/Avatar/avatar.png");
+```
+
+Comparação sem efeitos desativa os acabamentos automáticos e pintura,
+preservando paleta e estilos de íris. A prévia original também desativa
+recoloração. Os parâmetros são limitados aos intervalos válidos no cálculo;
+valores não finitos são rejeitados. O núcleo mantém o shader Lua original
+como referência. A geração de sardas usa uma semente determinística C++;
+a distribuição exata difere do gerador aleatório LÖVE. As camadas novas de
+pintura são compostas após os acabamentos automáticos, preservando sua edição.
+
 ## Próximas migrações
 
-1. Conversão dos 38 estilos de íris, acabamentos existentes, iluminação 2D
-   automática (incluindo sombras projetadas), sardas e texturas completas.
-2. Portar as paletas de sorteio, ajustes individuais e a pintura interativa
-   incremental, com integração seletiva de pincéis adicionais do Krita.
-3. Persistência, importação TXT 1.6 e salvamento de traços e ajustes.
-4. Interface C++ e validação do fluxo com o acervo real no Windows.
+1. Portar as paletas de sorteio de pele e roupa e ajustes de seleção,
+   e aprimorar pintura interativa incremental com pincéis adicionais.
+2. Persistência, importação TXT 1.6, incluindo os traços antigos, e
+   salvamento de todos os ajustes novos.
+3. Interface C++ e validação do fluxo com o acervo real no Windows.
 
-Limitações: renderização CPU, raster integral por camada usada, replay
-integral no undo. A recoloração de olhos é plana nesta etapa. A pintura e
-textura novas estão integradas à composição CPU, mas os efeitos automáticos
-do GLSL de 1.6 ainda não foram migrados. Sem GUI, driver de caneta, persistência
-ou importação TXT até agora. Os testes de catálogo usam PNGs sintéticos, não o
-acervo privado. A compilação CMake/MSVC e o desempenho no Windows ainda
-precisam ser verificados. A proteção de materiais precisa de validação visual
-com as artes originais.
+Limitações: renderização CPU ainda sem cache de efeitos por quadro, raster
+integral por camada usada e replay integral no undo. Sem interface, driver
+de caneta, persistência ou importação TXT nesta etapa. Os testes de efeitos
+usam pixels sintéticos e verificam 39 IDs de íris distintos, transparência,
+proteção de material, recorte de sombra e luz, heterocromia e desativação.
+A equivalência de cor/forma com o shader GPU nas artes originais e o
+desempenho no Windows precisam de validação visual e medições; não se presume
+equivalência pixel a pixel. O CMake/MSVC ainda não foi executado neste ambiente.

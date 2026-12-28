@@ -39,12 +39,45 @@ struct Palette {
           brow{121,81,62,255},accessory{234,161,189,255},hairExtra{255,202,235,255},
           hairExtra2{202,248,255,255},clothWhite{255,255,255,255},
           shoeDetail{231,163,204,255},background{255,255,255,255};
+    Pixel irisRight{182,129,212,255},lineColor{53,35,51,255},shadowColor{176,160,198,255},blushColor{217,95,120,255};
     ThreeColors outfit,upper,lower,shoe{{194,177,215,255},{245,198,211,255},{237,225,201,255}};
     bool linkBrows{true};
+};
+struct EyeSettings {
+    int style{2},rightStyle{2}; // IDs 0–38, including legacy ID 7.
+    float pupil{.48f},shine{.85f};
+    bool heterochromia{false};
+};
+struct Effects {
+    float strength{0},cel{0},gloss{0},warmth{0},castStrength{0};
+    float volume{.65f},angle{315},elevation{38};
+    float blush{0},spread{.065f};
+    int lineMode{0}; // 0 original, 1 custom, 2 material-tinted
+    float lineTolerance{.10f};
+    bool lineEyes{false},lineMouth{false};
+    int freckles{0},seed{42};
+    float freckleOpacity{.55f},freckleSize{1};
+};
+struct Finish {
+    int textureStyle{0};
+    float textureAmount{.45f},textureScale{1.5f};
+    float shadow{1},rim{1},line{1};
+};
+struct VisualContext {
+    EyeSettings eyes;
+    Effects effects;
+    Finish finish;
+    bool effectsEnabled{true};
+    // Immutable source silhouettes, not rendered colors.
+    const Image* hairCaster{nullptr};
+    const Image* garmentCaster{nullptr};
+    const Image* upperCaster{nullptr};
 };
 struct CharacterState {
     std::array<int,categoryCount> selected{};
     Palette palette;
+    EyeSettings eyes;
+    Effects effects;
     bool backgroundOn{false},browsInFront{true},rawPreview{false},effectsEnabled{true};
 };
 struct MaterialImage {
@@ -52,8 +85,11 @@ struct MaterialImage {
     std::vector<std::uint8_t> editableMask;
 };
 // CPU port of the original shader's palette/material classification.
-// Eyes use their flat iris color in this migration phase.
-MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal,const Palette& palette);
+// Without visual context this performs palette classification only.
+MaterialImage recolor(const Image& image,Mode mode,Category category,int ordinal,const Palette& palette,
+                      const VisualContext* visual=nullptr);
+Image irisPreview(Pixel base,int style,float pupil=.48f,float shine=.85f,int size=128);
+void applyFreckles(Image& image,Mode mode,const Palette& palette,const Effects& settings);
 
 class CharacterEngine {
 public:
@@ -63,6 +99,9 @@ public:
     void switchMode(Mode mode);
     const CharacterState& state() const;
     Palette& palette();
+    EyeSettings& eyes();
+    Effects& effects();
+    Finish& finish(Category category);
     void setBackground(bool enabled);
     void setBrowsInFront(bool enabled);
     void setRawPreview(bool enabled);
@@ -87,6 +126,7 @@ private:
     Mode mode_{Mode::Portrait};
     std::array<CharacterState,2> states_;
     std::map<Key,Loaded> loaded_;
+    std::map<Key,Finish> finishes_;
     CharacterState& current();
     Loaded& load(Category category);
     void prune();

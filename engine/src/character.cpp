@@ -64,6 +64,14 @@ CharacterEngine::CharacterEngine(const std::filesystem::path& root,int size):cat
 CharacterState& CharacterEngine::current(){return states_[index(mode_)];}
 const CharacterState& CharacterEngine::state()const{return states_[index(mode_)];}
 Palette& CharacterEngine::palette(){return current().palette;}
+EyeSettings& CharacterEngine::eyes(){return current().eyes;}
+Effects& CharacterEngine::effects(){return current().effects;}
+Finish& CharacterEngine::finish(Category category){
+    const auto& asset=catalog_.at(mode_,category,selected(category));
+    Finish defaults;
+    if(category==Category::Body)defaults.textureAmount=.35f;
+    return finishes_.try_emplace(Key{mode_,category,asset.filename},defaults).first->second;
+}
 void CharacterEngine::switchMode(Mode mode){index(mode);mode_=mode;prune();}
 void CharacterEngine::setBackground(bool enabled){current().backgroundOn=enabled;}
 void CharacterEngine::setBrowsInFront(bool enabled){current().browsInFront=enabled;}
@@ -132,7 +140,21 @@ Image CharacterEngine::render(){
         const auto& loaded=load(c);
         const auto& piece=loaded.piece;
         if(state().rawPreview){compositeOver(result,piece.source());return;}
-        auto material=recolor(piece.source(),mode_,c,n,state().palette);
+        VisualContext visual;
+        visual.eyes=state().eyes;visual.effects=state().effects;visual.effectsEnabled=state().effectsEnabled;
+        if(c==Category::Body)visual.finish.textureAmount=.35f;
+        auto it=finishes_.find(Key{mode_,c,catalog_.at(mode_,c,n).filename});
+        if(it!=finishes_.end())visual.finish=it->second;
+        if(visual.effectsEnabled&&visual.effects.castStrength>0){
+            auto image=[&](Category cat)->const Image*{return selected(cat)?&load(cat).piece.source():nullptr;};
+            if(c==Category::Body||c==Category::Outfit||c==Category::Upper||c==Category::Lower)
+                visual.hairCaster=selected(Category::CompleteHair)?image(Category::CompleteHair):image(Category::FrontHair);
+            if(c==Category::Body){
+                visual.garmentCaster=selected(Category::Outfit)?image(Category::Outfit):image(Category::Lower);
+            }
+            if(c==Category::Body||c==Category::Lower)visual.upperCaster=image(Category::Upper);
+        }
+        auto material=recolor(piece.source(),mode_,c,n,state().palette,&visual);
         if(state().effectsEnabled&&loaded.edited) {
             auto rendered=piece.renderOn(material.image);
             compositeOver(result,rendered);
@@ -140,8 +162,10 @@ Image CharacterEngine::render(){
     };
     // Match the original Lua body-first authoring order exactly.
     for(auto c:{Category::Body,Category::BackHair,Category::Socks,Category::Lower,
-               Category::Upper,Category::Outfit,Category::Shoes,Category::Eyes,
-               Category::Mouth,Category::Nose})draw(c);
+               Category::Upper,Category::Outfit,Category::Shoes})draw(c);
+    if(state().effectsEnabled&&!state().rawPreview&&selected(Category::Body)&&state().effects.freckles>0)
+        applyFreckles(result,mode_,state().palette,state().effects);
+    for(auto c:{Category::Eyes,Category::Mouth,Category::Nose})draw(c);
     if(!state().browsInFront)draw(Category::Brows);
     draw(Category::FrontHair);
     draw(Category::CompleteHair);

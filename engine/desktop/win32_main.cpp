@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -93,7 +93,7 @@ struct App{
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
     SelectionTransform transformSettings{0,0,0,1,1,TransformSampling::Bilinear};
     SelectionPtr transformSelectionToken;
-    int refineRadius{4};
+    int refineRadius{4},featherRadius{4};
     int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
     std::optional<Image> brushPreviewImage;
     CanvasViewport view;
@@ -210,7 +210,7 @@ struct App{
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
         combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -270,7 +270,15 @@ struct App{
         button(CopyPaint,26,12,354,150,L"Copiar (Ctrl+C)");button(PastePaint,26,170,354,150,L"Colar (Ctrl+V)");
         add(ClipboardInfo,26,12,391,308,19,L"STATIC",L"Área de transferência vazia",SS_LEFT);
         label(26,12,424,308,L"Colar mantém as coordenadas do original.");
-        label(26,12,448,308,L"Use Transformar para ajustar a posição.");
+        button(AlphaPanelBtn,26,12,450,308,L"Alfa, bordas suaves e recorte…");
+        button(SelectAlpha,27,12,171,308,L"Selecionar alfa da pintura");
+        slider(FeatherRadius,27,211,L"Raio da borda gradual (1–32 px)",31);slide(FeatherRadius,featherRadius-1);
+        add(FeatherRadiusInfo,27,12,259,308,19,L"STATIC",L"Raio: 4 px",SS_LEFT);
+        button(SelectFeather,27,12,286,308,L"Suavizar borda (feather)");
+        button(CutPaint,27,12,332,150,L"Recortar (Ctrl+X)");button(DeletePaint,27,170,332,150,L"Excluir (Del)");
+        label(27,12,379,308,L"Somente a pintura do canal selecionado.");
+        label(27,12,404,308,L"Azul indica a cobertura da seleção.");
+        label(27,12,429,308,L"Os PNGs originais não serão alterados.");
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -473,13 +481,16 @@ struct App{
     void syncSelection(){
         const auto& mask=session->selection();
         if(mask!=transformSelectionToken){transformSelectionToken=mask;resetTransformSettings();}
-        setText(SelectionInfo,mask?L"Selecionados: "+std::to_wstring(mask->pixelCount())+L" pixels":L"Sem seleção (pintura livre)");
+        setText(SelectionInfo,mask?(mask->hasCoverage()?L"Seleção suave: ":L"Selecionados: ")+std::to_wstring(mask->pixelCount())+L" px":L"Sem seleção (pintura livre)");
         EnableWindow(control(ClearSelectionBtn),static_cast<bool>(mask));
         EnableWindow(control(InvertSelectionBtn),static_cast<bool>(mask));
         bool enabled=mask&&mask->pixelCount()&&session->canPaint()&&session->layerVisible();
         for(int id:{TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformSamplingBox})EnableWindow(control(id),enabled);
         for(int id:{SelectGrow,SelectShrink,SelectSmooth,RefineRadius})EnableWindow(control(id),mask&&session->canPaint());
         bool editable=session->canPaint()&&session->layerVisible();
+        EnableWindow(control(SelectAlpha),session->canPaint());
+        for(int id:{FeatherRadius,SelectFeather})EnableWindow(control(id),mask&&mask->pixelCount());
+        for(int id:{CutPaint,DeletePaint})EnableWindow(control(id),editable&&mask&&mask->pixelCount());
         EnableWindow(control(CopyPaint),editable&&(!mask||mask->pixelCount()));
         EnableWindow(control(PastePaint),editable&&session->hasClipboard());
         auto b=session->clipboardBounds();
@@ -576,10 +587,18 @@ struct App{
             return e.renderPreview(size);
         }();
         frameSize=image.width();pixels.resize(image.pixels().size());
+        auto softMask=session->selection();
+        bool showCoverage=tab==2&&!preview&&softMask&&softMask->hasCoverage();
+        int native=e.canvasSize();
         for(int y=0;y<frameSize;++y)for(int x=0;x<frameSize;++x){
             auto p=image.at(x,y);unsigned checker=((x/std::max(1,frameSize/24)+y/std::max(1,frameSize/24))%2)?72:57;
             auto blend=[&](unsigned c){return (c*p.a+checker*(255-p.a)+127)/255;};
-            pixels[static_cast<std::size_t>(y)*frameSize+x]=blend(p.b)|(blend(p.g)<<8)|(blend(p.r)<<16);
+            unsigned b=blend(p.b),g=blend(p.g),r=blend(p.r);
+            if(showCoverage){
+                unsigned q=softMask->coverage(x*native/frameSize,y*native/frameSize)*48/255;
+                b=(b*(255-q)+255*q+127)/255;g=(g*(255-q)+180*q+127)/255;r=(r*(255-q)+50*q+127)/255;
+            }
+            pixels[static_cast<std::size_t>(y)*frameSize+x]=b|(g<<8)|(r<<16);
         }
         auto mem=e.memoryStats();std::wstring message=L"Prévia "+std::to_wstring(frameSize)+L" px    |    Zoom "+std::to_wstring(static_cast<int>(view.zoom()*100))+L"%    |    "+std::to_wstring(mem.estimatedBytes()/1048576)+L" MiB em buffers";
         if(!e.selected(Category::Body))message+=L"    |    Selecione uma pasta com assets";
@@ -790,6 +809,17 @@ struct App{
                 else MessageBeep(MB_OK);
                 InvalidateRect(canvas,nullptr,FALSE);return;
             case TransformReset:resetTransformSettings();syncTransform();requestFrame();return;
+            case AlphaPanelBtn:session->cancelStroke();resetTransformSettings();paintPanel=7;choose(PaintPanel,7);layout();syncPaint();requestFrame();return;
+            case SelectAlpha:
+                if(tab==2&&session->selectCurrentAlpha()){syncSelection();requestFrame();}return;
+            case SelectFeather:
+                if(tab==2&&session->featherCurrentSelection(featherRadius)){syncSelection();requestFrame();}return;
+            case CutPaint:case DeletePaint:
+                if(tab==2){
+                    bool changed=id==CutPaint?session->cutCurrentSelection():session->deleteCurrentSelection();
+                    if(changed){resetTransformSettings();syncSelection();requestFrame();}else MessageBeep(MB_OK);
+                }
+                return;
             case RefinePanelBtn:session->cancelStroke();resetTransformSettings();paintPanel=6;choose(PaintPanel,6);layout();syncPaint();requestFrame();return;
             case SelectGrow:case SelectShrink:case SelectSmooth:
                 if(session->refineCurrentSelection(id==SelectGrow?SelectionRefinement::Grow:id==SelectShrink?SelectionRefinement::Shrink:SelectionRefinement::Smooth,refineRadius)){
@@ -844,6 +874,7 @@ struct App{
             case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();requestFrame();return;
             case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();requestFrame();return;
             case TransformScaleY:transformSettings.scaleY=(n+10)/100.f;syncTransform();requestFrame();return;
+            case FeatherRadius:featherRadius=n+1;setText(FeatherRadiusInfo,L"Raio: "+std::to_wstring(featherRadius)+L" px");return;
             case RefineRadius:refineRadius=n+1;setText(RefineRadiusInfo,L"Raio: "+std::to_wstring(refineRadius)+L" px");return;
             case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
@@ -1014,7 +1045,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         ShowWindow(hwnd,show);UpdateWindow(hwnd);
         ACCEL bindings[]={{FVIRTKEY|FCONTROL,'Z',Undo},{FVIRTKEY|FCONTROL,'Y',Redo},
             {FVIRTKEY|FCONTROL|FSHIFT,'Z',Redo},{FVIRTKEY|FCONTROL,'S',Save},
-            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn},{FVIRTKEY|FCONTROL,'C',CopyPaint},{FVIRTKEY|FCONTROL,'V',PastePaint},{FVIRTKEY,VK_ESCAPE,CancelTransform}};
+            {FVIRTKEY|FCONTROL,'O',Open},{FVIRTKEY|FCONTROL,'0',ResetView},{FVIRTKEY|FCONTROL,'E',QuickEraser},{FVIRTKEY|FCONTROL,'D',ClearSelectionBtn},{FVIRTKEY|FCONTROL,'C',CopyPaint},{FVIRTKEY|FCONTROL,'V',PastePaint},{FVIRTKEY|FCONTROL,'X',CutPaint},{FVIRTKEY,VK_DELETE,DeletePaint},{FVIRTKEY,VK_ESCAPE,CancelTransform}};
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){

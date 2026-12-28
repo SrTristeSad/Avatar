@@ -57,6 +57,37 @@ std::string decode(std::string_view s){
     for(std::size_t i=0;i<s.size();i+=2)result+=static_cast<char>(digit(s[i])*16+digit(s[i+1]));
     return result;
 }
+std::string encodeCoverage(const std::vector<std::uint8_t>& values){
+    std::string runs;bool smaller=true;
+    for(std::size_t i=0;i<values.size();){
+        std::size_t start=i++;while(i<values.size()&&values[i]==values[start])++i;
+        auto length=static_cast<std::uint32_t>(i-start);
+        for(int byte=0;byte<4;++byte)runs+=static_cast<char>((length>>(8*byte))&255);
+        runs+=static_cast<char>(values[start]);
+        if(runs.size()>=values.size()){smaller=false;break;}
+    }
+    if(smaller)return "rle,"+encode(runs);
+    return "raw,"+encode({reinterpret_cast<const char*>(values.data()),values.size()});
+}
+std::vector<std::uint8_t> decodeCoverage(std::string_view text,std::size_t expected){
+    if(!expected||expected>maxSoftSelectionPixels)throw std::runtime_error("invalid soft mask size");
+    if(text.starts_with("raw,")){
+        text.remove_prefix(4);if(text.size()!=expected*2)throw std::runtime_error("invalid raw mask length");
+        auto bytes=decode(text);return {bytes.begin(),bytes.end()};
+    }
+    if(!text.starts_with("rle,"))throw std::runtime_error("invalid mask encoding");
+    text.remove_prefix(4);
+    if(text.size()%10||text.size()>expected*10)throw std::runtime_error("invalid encoded mask length");
+    auto bytes=decode(text);std::vector<std::uint8_t> values;values.reserve(expected);
+    for(std::size_t i=0;i<bytes.size();i+=5){
+        std::uint32_t length=0;
+        for(int byte=0;byte<4;++byte)length|=static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[i+byte]))<<(8*byte);
+        if(!length||length>expected-values.size())throw std::runtime_error("invalid mask run length");
+        values.insert(values.end(),length,static_cast<std::uint8_t>(bytes[i+4]));
+    }
+    if(values.size()!=expected)throw std::runtime_error("incomplete mask coverage");
+    return values;
+}
 std::string fileToken(const std::filesystem::path& p){
     auto s=p.u8string();return encode({reinterpret_cast<const char*>(s.data()),s.size()});
 }
@@ -143,6 +174,7 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
 }
 std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int patchId=0){
     const auto& b=stroke.brush;
+    if(stroke.eraseSelection)return "eraseSelection,"+value(selectionId);
     if(stroke.patch)return "patch,"+value(patchId)+","+value(stroke.patch->x)+","+value(stroke.patch->y);
     if(stroke.transform){
         const auto& t=*stroke.transform;
@@ -152,6 +184,7 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int pa
     }
     if(!stroke.fill.empty()){
         std::string s="fill,"+color(b.color)+","+value(b.flow)+","+value(b.erase);
+        if(selectionId)s+=","+value(selectionId);
         for(auto run:stroke.fill)s+=";"+std::to_string(run.y)+","+std::to_string(run.x0)+","+std::to_string(run.x1);
         return s;
     }
@@ -164,6 +197,12 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int pa
     return s;
 }
 Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr,const std::map<int,std::shared_ptr<const Image>>* patches=nullptr){
+    if(s.starts_with("eraseSelection,")){
+        if(legacy||version<9||!selections)throw std::runtime_error("unexpected selection erase");
+        auto h=split(s,',');if(h.size()!=2)throw std::runtime_error("invalid selection erase");
+        int id=number<int>(h[1]);if(id<=0||!selections->contains(id))throw std::runtime_error("missing erase selection");
+        Stroke result;result.selection=selections->at(id);result.eraseSelection=true;return result;
+    }
     if(s.starts_with("patch,")){
         if(legacy||version<8||!patches)throw std::runtime_error("unexpected raster patch");
         auto h=split(s,',');if(h.size()!=4)throw std::runtime_error("invalid raster patch header");
@@ -186,9 +225,14 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
         if(legacy||version<4)throw std::runtime_error("unexpected fill operation");
         auto parts=split(s,';');
         if(parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid fill span count");
-        auto h=split(parts[0],',');if(h.size()!=4)throw std::runtime_error("invalid fill header");
+        auto h=split(parts[0],',');if(h.size()!=4&&!(version>=9&&h.size()==5))throw std::runtime_error("invalid fill header");
         Stroke result;result.brush.color=pixel(h[1]);result.brush.flow=number<float>(h[2]);
         result.brush.erase=boolean(h[3]);result.brush.usePressure=false;
+        if(h.size()==5){
+            int id=number<int>(h[4]);
+            if(id<=0||!selections||!selections->contains(id)||!selections->at(id)->hasCoverage())throw std::runtime_error("missing soft fill selection");
+            result.selection=selections->at(id);
+        }
         result.fill.reserve(parts.size()-1);
         for(std::size_t i=1;i<parts.size();++i){
             auto run=split(parts[i],',');if(run.size()!=3)throw std::runtime_error("invalid fill span");
@@ -357,13 +401,18 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
         if(!selection)return 0;
         auto found=selectionIds.find(selection.get());if(found!=selectionIds.end())return found->second;
         int id=static_cast<int>(selectionIds.size()+1);
-        auto bytes=(static_cast<std::size_t>(selection->height())+1)*sizeof(std::uint32_t)+selection->spans().size()*sizeof(FillSpan);
+        auto bytes=(static_cast<std::size_t>(selection->height())+1)*sizeof(std::uint32_t)+selection->spans().size()*sizeof(FillSpan)+selection->coverageBytes();
         if(bytes>maxSelectionMemory-selectionMemory)throw std::runtime_error("embedded selection memory limit");
         selectionMemory+=bytes;
         std::string encoded=value(selection->width())+","+value(selection->height());
         for(auto run:selection->spans())encoded+=";"+std::to_string(run.y)+","+std::to_string(run.x0)+","+std::to_string(run.x1);
         if(embeddedBytes+encoded.size()>maxProject)throw std::runtime_error("embedded selections exceed project size limit");
         embeddedBytes+=encoded.size();r["selection."+std::to_string(id)]=std::move(encoded);
+        if(selection->hasCoverage()){
+            auto data=encodeCoverage(selection->coverages());
+            if(data.size()>maxProject-embeddedBytes)throw std::runtime_error("soft selections exceed project size limit");
+            embeddedBytes+=data.size();r["selectionCoverage."+std::to_string(id)]=std::move(data);
+        }
         selectionIds.emplace(selection.get(),id);return id;
     };
     std::map<const Image*,int> patchIds;
@@ -393,7 +442,8 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                if(stroke.patch)r["format"]="avatar-native-8";
+                if(stroke.eraseSelection||(stroke.selection&&stroke.selection->hasCoverage()))r["format"]="avatar-native-9";
+                else if(stroke.patch&&r["format"]<"avatar-native-8")r["format"]="avatar-native-8";
                 else if(stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear&&r["format"]<"avatar-native-7")r["format"]="avatar-native-7";
                 else if(stroke.transform&&r["format"]<"avatar-native-6")r["format"]="avatar-native-6";
                 else if(stroke.selection&&r["format"]<"avatar-native-5")r["format"]="avatar-native-5";
@@ -413,8 +463,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8")){
-        const int version=*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9")){
+        const int version=*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -461,7 +511,21 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 runs.push_back({number<int>(run[0]),number<int>(run[1]),number<int>(run[2])});
             }
             auto selection=std::make_shared<SelectionMask>(size_,size_,std::move(runs));
+            if(auto data=find("selectionCoverage."+std::to_string(id));data){
+                if(version<9)throw std::runtime_error("unexpected soft selection in old format");
+                auto softBytes=selection->pixelCount()+selection->spans().size()*sizeof(std::uint32_t);
+                if(softBytes>maxSelectionMemory-selectionMemory)throw std::runtime_error("soft selection memory limit");
+                selectionMemory+=softBytes;
+                auto coverage=decodeCoverage(*data,selection->pixelCount());
+                selection=std::make_shared<SelectionMask>(size_,size_,selection->spans(),std::move(coverage));
+                if(!selection->hasCoverage())throw std::runtime_error("invalid soft selection coverage");
+            }
             if(!selections.emplace(id,std::move(selection)).second)throw std::runtime_error("duplicate selection ID");
+        }
+        for(const auto& [key,v]:r)if(key.starts_with("selectionCoverage.")){
+            int id=number<int>(std::string_view(key).substr(18));
+            if(version<9||id<=0||!selections.contains(id)||!selections.at(id)->hasCoverage())
+                throw std::runtime_error("orphan selection coverage");
         }
         std::map<int,std::shared_ptr<const Image>> patches;
         std::size_t patchMemory=0;

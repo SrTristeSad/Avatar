@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 22, 0.22.0)
+# Avatar Studio Native — núcleo C++ (etapa 23, 0.23.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -856,10 +856,50 @@ com uma mesa digitalizadora e driver Windows Ink.
   cópia independente da origem, transferência entre canais/peças,
   PNG em memória e reabertura v8 incluindo rejeição de referência inválida.
 
+## Seleção por alfa, feather e recorte (etapa 23)
+
+- Seleções binárias continuam armazenadas como segmentos; máscaras suaves
+  armazenam cobertura de 1 a 255 apenas nos pixels presentes, e índices
+  por segmento. Selecionar alfa usa a transparência real da pintura
+  do canal ativo, não do material PNG. A ausência de pintura gera
+  uma seleção vazia. Feather aplica média separável em janela quadrada
+  de raio 1–32 px, considerando o exterior transparente.
+- Combinação de máscaras suaves: máxima (adicionar), mínima (interseção),
+  subtração limitada a zero e complemento da cobertura (inverter).
+  Expandir, contrair e suavizar contornos continuam geométricos,
+  convertendo o suporte não nulo em máscara binária; reaplique feather
+  quando desejar cobertura gradual depois de uma operação geométrica.
+- Pincel e borracha multiplicam a cobertura por dab; o balde resolve
+  a região pelo suporte não nulo e aplica a cobertura a cada pixel.
+  Copiar multiplica o alfa da pintura pela cobertura. Transformação
+  separa a parte selecionada da origem, preserva a fração restante e
+  compõe a parte movida sobre o destino. Máscaras suaves usam a mesma
+  amostragem escolhida na transformação. Seleções binárias antigas
+  mantêm a regra anterior, inclusive em transformações bilineares.
+- Painel Alfa / recorte com selecionar alfa, raio de feather, recortar
+  (Ctrl+X) e excluir (Del). Exigem seleção explícita para retirar pintura;
+  sem seleção, não apagam o canal. Recortar primeiro captura a parte
+  selecionada no clipboard interno, só então a remove; excluir não
+  altera o clipboard. Ambas são operações individuais de undo/redo
+  no canal atual. Sobreposição azul indica cobertura na prévia
+  (não é exportada).
+- Formato avatar-native-9 incorpora dados de cobertura por máscara
+  compartilhada (RLE ou hexadecimal bruto, conforme o tamanho),
+  referência de seleção para preenchimento suave e operação de apagar
+  seleção. Leitura dos formatos 1–9; sem operações novas, mantém
+  a versão compatível anterior. Limites: 4.194.304 pixels para máscara
+  suave, 32 MiB de cobertura por camada, 64 MiB de máscaras decodificadas
+  por projeto, 32 MiB por arquivo. Estatísticas da pintura incluem
+  cobertura no histórico, inclusive redo.
+- Testes sintéticos cobrem referência por pixel para feather, operações
+  booleanas ponderadas, alfa do canal, recorte proporcional, preenchimento,
+  transformação, histórico e reabertura v9 junto de recortes PNG e
+  formatos anteriores; rejeitam cobertura de tamanho inválido.
+
 ## Próximas migrações
 
-1. Feather de seleção (máscaras com cobertura parcial), seleção por alfa
-   da pintura e recorte/eliminação de regiões selecionadas.
+1. Guias de desenho, estabilização de traços e simetria para pintura
+   em roupas e demais partes do avatar.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -869,4 +909,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 21 passou no CI; a etapa 22 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 22 passou no CI; a etapa 23 requer nova compilação e validação visual.

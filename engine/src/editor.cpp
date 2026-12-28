@@ -233,8 +233,31 @@ bool EditorSession::refineCurrentSelection(SelectionRefinement operation,int rad
     if(!selection_)return false;
     cancelStroke();
     auto refined=refineSelection(*selection_,operation,radius);
-    if(refined->spans()==selection_->spans())return false;
+    if(refined->spans()==selection_->spans()&&refined->coverages()==selection_->coverages())return false;
     selection_=std::move(refined);return true;
+}
+bool EditorSession::featherCurrentSelection(int radius){
+    if(!selection_)return false;
+    cancelStroke();auto refined=featherSelection(*selection_,radius);
+    if(refined->spans()==selection_->spans()&&refined->coverages()==selection_->coverages())return false;
+    selection_=std::move(refined);return true;
+}
+bool EditorSession::selectCurrentAlpha(){
+    if(strokeActive()||!canPaint())return false;
+    int size=engine_.canvasSize();auto existing=existingLayer();
+    selection_=existing?existing->selectAlpha():rectangleSelection(size,size,{});
+    return true;
+}
+bool EditorSession::deleteCurrentSelection(){
+    if(strokeActive()||!canPaint()||!layerVisible()||!selection_||!selection_->pixelCount()||!existingLayer())return false;
+    if(!layer().eraseSelected(selection_))return false;
+    markDirty();return true;
+}
+bool EditorSession::cutCurrentSelection(){
+    if(strokeActive()||!canPaint()||!layerVisible()||!selection_||!selection_->pixelCount()||!existingLayer())return false;
+    auto crop=existingLayer()->copySelection(selection_);
+    if(!crop||!layer().eraseSelected(selection_))return false;
+    clipboard_=std::move(crop);markDirty();return true;
 }
 Rect EditorSession::clipboardBounds()const noexcept{
     if(!clipboard_)return {};

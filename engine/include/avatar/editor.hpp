@@ -81,6 +81,10 @@ public:
     void clearSelection();
     void invertCurrentSelection();
     bool refineCurrentSelection(SelectionRefinement operation,int radius);
+    bool featherCurrentSelection(int radius);
+    bool selectCurrentAlpha();
+    bool deleteCurrentSelection();
+    bool cutCurrentSelection();
     bool copyCurrentSelection();
     bool pasteClipboard();
     bool hasClipboard()const noexcept{return clipboard_.has_value();}

@@ -235,6 +235,47 @@ int main(){
     CHECK(badPatch&&clipboardReload.engine().render().pixels()==pastedFrame);
     auto encoded=encodePng(*p1.image);CHECK(decodePng(encoded).pixels()==p1.image->pixels());
     bool limited=false;try{decodePng(encoded,8192,1);}catch(const std::runtime_error&){limited=true;}CHECK(limited);
+    // Soft selection and erasure persist alongside old patches and transforms.
+    clipboardReload.setCategory(Category::Body);clipboardReload.setChannel(Channel::Drawing);
+    CHECK(clipboardReload.selectCurrentAlpha()&&clipboardReload.selection()->hasCoverage()&&!clipboardReload.dirty());
+    CHECK(clipboardReload.featherCurrentSelection(2)&&!clipboardReload.dirty());
+    auto softMask=clipboardReload.selection();
+    auto& cutLayer=clipboardReload.engine().editedPiece(Category::Body)->layer(Channel::Drawing);
+    auto originalCut=cutLayer.raster().pixels();
+    CHECK(clipboardReload.cutCurrentSelection()&&clipboardReload.hasClipboard()&&clipboardReload.dirty());
+    CHECK(cutLayer.strokes().back().eraseSelection&&cutLayer.strokes().back().selection==softMask);
+    auto cutRaster=cutLayer.raster().pixels();
+    CHECK(cutRaster!=originalCut&&clipboardReload.undo()&&cutLayer.raster().pixels()==originalCut);
+    CHECK(clipboardReload.redo()&&cutLayer.raster().pixels()==cutRaster);
+    clipboardReload.setChannel(Channel::Light);
+    CHECK(clipboardReload.pasteClipboard()&&clipboardReload.featherCurrentSelection(2));
+    auto lightBounds=clipboardReload.clipboardBounds();
+    int cx=(lightBounds.x0+lightBounds.x1)/2,cy=(lightBounds.y0+lightBounds.y1)/2;
+    int screenX=geometryView.x0+2*cx,screenY=geometryView.y0+2*cy;
+    clipboardReload.setPaintTool(PaintTool::Freehand);clipboardReload.brush().size=12;
+    clipboardReload.brush().color={230,40,60,255};
+    CHECK(clipboardReload.beginStroke(geometryView,screenX,screenY));clipboardReload.endStroke();
+    clipboardReload.setPaintTool(PaintTool::Fill);clipboardReload.fillOptions().tolerance=255;
+    clipboardReload.fillOptions().contiguous=false;clipboardReload.brush().color={70,100,220,255};
+    CHECK(clipboardReload.fillAt(geometryView,screenX,screenY));
+    CHECK(clipboardReload.transformCurrentSelection({2,0,0,1,1,TransformSampling::Bilinear}));
+    CHECK(clipboardReload.deleteCurrentSelection());
+    auto& lightLayer=clipboardReload.engine().editedPiece(Category::Body)->layer(Channel::Light);
+    auto finalLight=lightLayer.raster().pixels();auto finalFrame=clipboardReload.engine().render().pixels();
+    auto softFile=t.path/"soft-selection.avatar";clipboardReload.save(softFile);
+    {std::ifstream in(softFile);std::string line;bool v9=false;int masks=0;
+     while(std::getline(in,line)){if(line=="format=avatar-native-9")v9=true;if(line.starts_with("selectionCoverage."))++masks;}
+     CHECK(v9&&masks>=2);}
+    EditorSession softRestored(t.path,size);softRestored.open(softFile);
+    CHECK(softRestored.engine().render().pixels()==finalFrame);
+    auto& restoredLight=softRestored.engine().editedPiece(Category::Body)->layer(Channel::Light);
+    CHECK(restoredLight.raster().pixels()==finalLight&&restoredLight.strokes().back().eraseSelection);
+    CHECK(restoredLight.strokes()[1].selection->hasCoverage()&&restoredLight.strokes()[2].selection==restoredLight.strokes()[1].selection);
+    auto badSoft=t.path/"bad-coverage.avatar";
+    {std::ifstream in(softFile);std::ofstream out(badSoft);std::string line;bool changed=false;
+     while(std::getline(in,line)){if(!changed&&line.starts_with("selectionCoverage.")){line=line.substr(0,line.find('=')+1)+"raw,00";changed=true;}out<<line<<'\n';}CHECK(changed);}
+    bool badCoverage=false;try{softRestored.open(badSoft);}catch(const std::runtime_error&){badCoverage=true;}
+    CHECK(badCoverage&&softRestored.engine().render().pixels()==finalFrame);
     selectionReload.setPaintTool(PaintTool::MagicWand);selectionReload.fillOptions().tolerance=0;
     CHECK(selectionReload.wandAt(geometryView,220,240)&&selectionReload.selection()&&!selectionReload.dirty());
     selectionReload.setChannel(Channel::Shadow);CHECK(selectionReload.selection());

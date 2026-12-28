@@ -100,17 +100,23 @@ std::vector<FillSpan> findFillSpans(const Image& reference,std::span<const std::
 // Immutable run mask shared by every stroke painted under the same selection.
 class SelectionMask {
 public:
-    SelectionMask(int width,int height,std::vector<FillSpan> runs);
+    SelectionMask(int width,int height,std::vector<FillSpan> runs,std::vector<std::uint8_t> coverage={});
     int width()const noexcept{return width_;}
     int height()const noexcept{return height_;}
     const std::vector<FillSpan>& spans()const noexcept{return runs_;}
     std::span<const FillSpan> row(int y)const noexcept;
     bool contains(int x,int y)const noexcept;
+    std::uint8_t coverage(int x,int y)const noexcept;
+    bool hasCoverage()const noexcept{return !coverage_.empty();}
+    const std::vector<std::uint8_t>& coverages()const noexcept{return coverage_;}
+    std::size_t coverageBytes()const noexcept{return coverage_.size()+offsets_.size()*sizeof(std::uint32_t);}
     std::size_t pixelCount()const noexcept{return pixels_;}
 private:
     int width_,height_;
     std::vector<FillSpan> runs_;
     std::vector<std::uint32_t> rows_;
+    std::vector<std::uint32_t> offsets_;
+    std::vector<std::uint8_t> coverage_;
     std::size_t pixels_{};
 };
 using SelectionPtr=std::shared_ptr<const SelectionMask>;
@@ -120,6 +126,8 @@ SelectionPtr combineSelection(SelectionPtr current,SelectionPtr incoming,Selecti
 SelectionPtr invertSelection(const SelectionMask& mask);
 enum class SelectionRefinement { Grow, Shrink, Smooth };
 SelectionPtr refineSelection(const SelectionMask& mask,SelectionRefinement operation,int radius);
+inline constexpr std::size_t maxSoftSelectionPixels=4*1024*1024,maxLayerSelectionCoverage=32*1024*1024;
+SelectionPtr featherSelection(const SelectionMask& mask,int radius);
 SelectionPtr polygonSelection(int width,int height,std::span<const Point> polygon);
 Rect selectionBounds(const SelectionMask& mask)noexcept;
 enum class TransformSampling { Nearest, Bilinear };
@@ -137,7 +145,7 @@ struct RasterPatch {
     std::shared_ptr<const Image> image;
     int x{},y{};
 };
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; };
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; bool eraseSelection{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -222,9 +230,12 @@ public:
     bool undo();
     bool redo();
     bool transformSelection(SelectionPtr selection,SelectionTransform transform);
+    SelectionPtr selectAlpha()const;
+    bool eraseSelected(SelectionPtr selection);
     std::optional<RasterPatch> copySelection(SelectionPtr selection={})const;
     bool pastePatch(RasterPatch patch);
     std::size_t rasterPatchBytes()const noexcept;
+    std::size_t selectionCoverageBytes()const noexcept;
     // Synchronous, temporary raster substitution. The render callback must be read-only;
     // committed history and pixels are restored even if rendering throws.
     Image previewTransform(SelectionPtr selection,SelectionTransform transform,const std::function<Image()>& render);

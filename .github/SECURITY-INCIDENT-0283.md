@@ -22,6 +22,11 @@ oficial de falso positivo. Não executar ou restaurar arquivos bloqueados.
   em 29/12/2026. O log registrou nenhuma ameaça encontrada. O ClamAV
   (job 162567737220) foi instalado, mas não concluiu a atualização da base
   por erro ao ler a configuração temporária; não houve inspeção ClamAV.
+- [Repetição controlada da auditoria](https://github.com/SrTristeSad/Avatar/actions/runs/52544035475):
+  o Defender (job 162568951037) novamente confirmou o hash e registrou nenhuma
+  ameaça com a mesma versão de inteligência atualizada. O ClamAV (job
+  162568950552) falhou ao inicializar sua base local, antes de analisar o
+  artefato. Nenhum resultado ClamAV foi obtido em qualquer tentativa.
 - O libpng 1.6.59 usado no build inclui a correção publicada em
   https://github.com/pnggroup/libpng/security/advisories/GHSA-qvg3-h654-xq3j .
   O zlib 1.4 usado no build inclui correções de segurança anunciadas em

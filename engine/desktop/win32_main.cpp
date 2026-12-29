@@ -31,7 +31,7 @@ constexpr wchar_t windowClass[]=L"AvatarStudioNativeMain",canvasClass[]=L"Avatar
 enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,TabPaint,TabEyes,
     CategoryBox,AssetBox,Color1,Color2,Color3,Random,RandomColor,Raw,EffectsEnabled,
     Strength,Cel,Gloss,Cast,Angle,Volume,Blush,TextureStyle,TextureAmount,
-    PaintTarget,ChannelBox,PresetBox,BrushColor,BrushHex,BrushHexSet,BrushSize,BrushFlow,LayerOpacity,Undo,Redo,Stamp,Quality,
+    PaintTarget,ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,LayerOpacity,Undo,Redo,Stamp,Quality,
     ResetView,GalleryPrev,GalleryNext,GalleryPage,Gallery0,Gallery1,Gallery2,Gallery3,Gallery4,Gallery5,
     BrushSoftness,BrushRotation,LayerBlend,Pressure,
     EyeShapeBox,EyeSideBox,EyeHetero,EyeColor,EyePupil,EyeShine,EyeReset,

@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$ExpectedExeHash
 )
 $ErrorActionPreference = 'Stop'
+# Native Defender commands have documented, distinct non-zero exit statuses.
+$PSNativeCommandUseErrorActionPreference = $false
 $root = (Resolve-Path -LiteralPath $Directory).Path
 $exe = Join-Path $root 'AvatarStudio.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {
@@ -32,6 +34,17 @@ if (!(Test-Path -LiteralPath $scanner -PathType Leaf)) {
 }
 if (!(Test-Path -LiteralPath $scanner -PathType Leaf)) {
     throw 'Microsoft Defender command-line scanner not found.'
+}
+# Fail closed if the scanner cannot establish that every package item is in scope.
+# CheckExclusion returns 1 for a non-excluded path, 0 for an excluded path.
+$targets = @($root) + @(Get-ChildItem -LiteralPath $root -File -Recurse | ForEach-Object { $_.FullName })
+foreach ($target in $targets) {
+    $scope = & $scanner -CheckExclusion -Path $target 2>&1
+    $scopeCode = $LASTEXITCODE
+    $scope | Out-Host
+    if ($scopeCode -ne 1 -or ($scope | Out-String) -notmatch '(?i)not.*exclu') {
+        throw 'Defender could not establish that the package path is included in scanning. Distribution blocked.'
+    }
 }
 $scanStarted = Get-Date
 & $scanner -Scan -ScanType 3 -File $root

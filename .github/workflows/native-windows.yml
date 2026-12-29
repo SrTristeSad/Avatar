@@ -13,7 +13,9 @@ permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    # This hosted image previously completed the mandatory Defender scan successfully.
+    # Keep the application build options and release gate unchanged.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (verified build revision)
         with:
@@ -39,6 +41,7 @@ jobs:
           Copy-Item build-native/Release/avatar_studio.exe dist/AvatarStudio.exe
           Copy-Item engine/PORTABLE-WINDOWS.txt dist/LEIA-ME.txt
           Copy-Item engine/AUDITORIA.md dist/AUDITORIA.md
+          Copy-Item .github/SECURITY-INCIDENT-0283.md dist/SEGURANCA.md
           Copy-Item engine/third_party/krita/COPYING.LIB dist/COPYING.LIB
           foreach ($dep in @("libpng", "zlib")) {
             $license = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows-static/share/$dep/copyright"
@@ -46,6 +49,8 @@ jobs:
           }
           $hash = (Get-FileHash dist/AvatarStudio.exe -Algorithm SHA256).Hash
           Write-Host "EXE SHA256: $hash"
+          Write-Host "Source commit: $env:GITHUB_SHA"
+          "$hash  AvatarStudio.exe" | Set-Content -LiteralPath dist/SHA256.txt -Encoding ascii
           "AVATAR_EXE_HASH=$hash" >> $env:GITHUB_ENV
       - name: Security gate — Microsoft Defender (fail closed)
         shell: pwsh

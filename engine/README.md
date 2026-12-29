@@ -2,9 +2,9 @@
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
-A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua 1.6
-permanece utilizável enquanto a nova implementação é migrada. Nenhuma arte
-privada é incluída. O editor Lua permanece separado; o novo executável Win32 chama o núcleo C++ diretamente.
+A leitura e gravação PNG usa libpng (1.6 com API simplificada). O editor Lua
+legado foi removido; esta implementação nativa é a versão mantida. Nenhuma
+arte privada é incluída.
 
 ## Compilar e testar
 
@@ -187,8 +187,8 @@ pintura são compostas após os acabamentos automáticos, preservando sua ediç�
 
 ## Sorteio, pincel incremental e projetos (etapa 4)
 
-As 18 cores de pele, as seis faixas balanceadas e as 16 paletas coordenadas de
-skin_palette.lua/outfit_palette.lua são utilizadas pelo código C++.
+As 18 cores de pele, as seis faixas balanceadas e as 16 paletas coordenadas
+são definidas nativamente em `src/palettes.cpp`.
 randomize() sorteia peças e cores, conserva as exclusões mútuas e retorna o
 nome da família de cor e a faixa de pele (1–6). Cada faixa ocorre uma vez
 por ciclo, sem repetição na fronteira de ciclos, independentemente por
@@ -998,9 +998,9 @@ com uma mesa digitalizadora e driver Windows Ink.
 
 ## Etapa 28 — Auditoria de migração e entrega portátil
 
-A prioridade é concluir a migração das ferramentas existentes em Lua 1.6;
-não foi acrescentado um novo tipo de pincel, acabamento ou ferramenta.
-A auditoria, escopo, testes e limitações estão em [AUDITORIA.md](AUDITORIA.md).
+Esta etapa conclui a migração das ferramentas existentes em Lua 1.6; não foi
+acrescentado um novo tipo de pincel, acabamento ou ferramenta. A auditoria,
+escopo, testes e limitações estão em [AUDITORIA.md](AUDITORIA.md).
 
 - Aba Cores com os 26 campos autorais, edição HEX, seletor e 18 tons de pele.
 - Presets Plano, Suave, Cartoon e Dramático; restauração dos efeitos;
@@ -1014,7 +1014,7 @@ A auditoria, escopo, testes e limitações estão em [AUDITORIA.md](AUDITORIA.md
 - O CI cria um ZIP portátil com o executável na raiz; o teste
   `avatar_win32_ui_smoke` cria uma janela Win32 com artes sintéticas e
   aciona controles, eventos de mouse, undo/redo e exportação.
-- O legado Lua e seus arquivos não são alterados. Veja
+- O editor legado Lua foi removido do repositório. Veja
   [PORTABLE-WINDOWS.txt](PORTABLE-WINDOWS.txt) para instalação.
 
 Validação pendente fora do CI: comparar visualmente ambos os editores com

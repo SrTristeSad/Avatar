@@ -1,5 +1,9 @@
 # Auditoria consolidada — Avatar Studio 1.4
 
+Documento histórico da versão Lua/LÖVE. O código e os testes dessa versão
+foram removidos; consulte `engine/AUDITORIA.md` para a migração ao editor
+nativo atualmente mantido.
+
 | Área | Problema encontrado | Correção |
 |---|---|---|
 | Peças | A frente era ocultada do painel e forçada a seguir o fundo ao escolher, sortear ou restaurar. | Seletores independentes, com cabelo completo exclusivo. Restaurar mantém IDs explícitos. |

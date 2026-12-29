@@ -222,7 +222,10 @@ import re
 setu('manualShadowSettings',(0.,2.,0.,0.));setu('manualLightSettings',(0.,5.,0.,0.))
 setu('textureStyle',0.0);setu('strength',0.0);setu('cel',0.0);setu('gloss',0.0);setu('warmth',0.0);setu('blush',0.0);setu('lineMode',0.0)
 setu('castStrength',0.0)
-palette=re.findall(r"'([A-F0-9]{6})'",(Path(__file__).resolve().parents[1]/'skin_palette.lua').read_text())
+palette_source=(Path(__file__).resolve().parents[1]/'engine/src/palettes.cpp').read_text()
+skin_match=re.search(r"constexpr std::uint32_t skin\[6\]\[3\]=\{(.*?)\};",palette_source,re.S)
+assert skin_match, "native skin palette was not found"
+palette=re.findall(r"0x([A-Fa-f0-9]{6})",skin_match.group(1))
 assert len(palette)==18
 for full in (0.0,1.0):
  setu('fullBody',full)

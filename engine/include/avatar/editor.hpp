@@ -26,7 +26,7 @@ enum class EyeSide { Left, Right };
 const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
-enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand, Lasso, TransformMove };
+enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand, Lasso, TransformMove, Surface };
 enum class GuideMode { None, Grid, Horizontal, Vertical, Diagonal45 };
 struct DrawingAssist {
     GuideMode guide{GuideMode::None};
@@ -76,6 +76,9 @@ public:
     bool pickBrushColor(Rect viewport,int x,int y,int previewSize);
     FillOptions& fillOptions()noexcept{return fillOptions_;}
     const FillOptions& fillOptions()const noexcept{return fillOptions_;}
+    const SurfaceStyle& surfaceStyle()const noexcept{return surfaceStyle_;}
+    void setSurfaceStyle(SurfaceStyle style);
+    void importSurfaceImage(const std::filesystem::path& png);
     bool fillAt(Rect viewport,int x,int y);
     const SelectionPtr& selection()const noexcept{return selection_;}
     SelectionMode selectionMode()const noexcept{return selectionMode_;}
@@ -155,6 +158,7 @@ private:
     Point constrain(Point p,Point anchor,bool directional)const;
     std::optional<StrokeSymmetry> symmetry()const;
     FillOptions fillOptions_;
+    SurfaceStyle surfaceStyle_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;
     std::optional<RasterPatch> clipboard_;
@@ -162,6 +166,7 @@ private:
         Brush brush;Point start,end;SelectionPtr selection;
         std::optional<SelectionTransform> initialTransform{},currentTransform{};
         std::optional<TransformHandle> handle{};
+        std::optional<SurfaceStyle> surface{};
     };
     std::optional<PendingShape> pendingShape_;
     std::vector<Point> lassoPath_;

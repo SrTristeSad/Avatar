@@ -284,8 +284,18 @@ bool EditorSession::wandAt(Rect viewport,int x,int y){
     selection_=combineSelection(selection_,std::move(incoming),selectionMode_);return true;
 }
 void EditorSession::setPaintTool(PaintTool tool){
-    if(tool<PaintTool::Freehand||tool>PaintTool::TransformMove)throw std::invalid_argument("invalid paint tool");
+    if(tool<PaintTool::Freehand||tool>PaintTool::Surface)throw std::invalid_argument("invalid paint tool");
     cancelStroke();paintTool_=tool;
+}
+void EditorSession::setSurfaceStyle(SurfaceStyle style){
+    if(style.mode<SurfaceMode::Linear||style.mode>SurfaceMode::ImagePattern||!std::isfinite(style.opacity)||
+       (style.mode==SurfaceMode::ImagePattern&&!style.image.get()))
+        throw std::invalid_argument("invalid surface style");
+    style.opacity=std::clamp(style.opacity,0.f,1.f);cancelStroke();surfaceStyle_=std::move(style);
+}
+void EditorSession::importSurfaceImage(const std::filesystem::path& png){
+    auto style=surfaceStyle_;style.image=BrushImage(loadPng(png,BrushImage::maxDimension));style.mode=SurfaceMode::ImagePattern;
+    setSurfaceStyle(std::move(style));
 }
 void EditorSession::setDrawingAssist(DrawingAssist a){
     if(a.guide<GuideMode::None||a.guide>GuideMode::Diagonal45||!std::isfinite(a.gridSpacing)||!std::isfinite(a.axisX)||!std::isfinite(a.axisY))
@@ -326,7 +336,7 @@ std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return {};
     if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
     if(pendingShape_->currentTransform)return transformOutline(*pendingShape_->selection,*pendingShape_->currentTransform);
-    return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_,pendingShape_->start,pendingShape_->end);
+    return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_==PaintTool::Surface?PaintTool::Line:paintTool_,pendingShape_->start,pendingShape_->end);
 }
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
@@ -338,7 +348,9 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(!selecting)p=constrain(p,p,false);
     if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
-        pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};return true;
+        pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};
+        if(paintTool_==PaintTool::Surface)pendingShape_->surface=surfaceStyle_;
+        return true;
     }
     auto& target=layer();target.beginStroke(brush_,p,selection_,symmetry());strokeLayer_=&target;
     guideAnchor_=filteredPoint_=lastRaw_=p;
@@ -406,7 +418,7 @@ void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
         }else{
             shape.end=point(viewport,x,y,pressure);
             if(paintTool_==PaintTool::Lasso)appendLasso(shape.end);
-            else if(paintTool_!=PaintTool::SelectRectangle)shape.end=constrain(shape.end,shape.start,paintTool_==PaintTool::Line);
+            else if(paintTool_!=PaintTool::SelectRectangle)shape.end=constrain(shape.end,shape.start,paintTool_==PaintTool::Line||paintTool_==PaintTool::Surface);
         }
     }
     else if(strokeLayer_){CanvasSample sample{x,y,pressure};appendStroke(viewport,std::span<const CanvasSample>(&sample,1));}
@@ -442,6 +454,10 @@ void EditorSession::endStroke(){
                       static_cast<int>(std::ceil(std::max(a.x,b.x))),static_cast<int>(std::ceil(std::max(a.y,b.y)))};
             selection_=combineSelection(selection_,rectangleSelection(size,size,area),selectionMode_);
             pendingShape_.reset();
+        }else if(paintTool_==PaintTool::Surface){
+            auto shape=std::move(*pendingShape_);pendingShape_.reset();
+            if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)>=.01f&&
+                engine_.edit(category_).paintSurface(channel_,*shape.surface,shape.start,shape.end,std::move(shape.selection)))markDirty();
         }else{
             auto points=shapePreview();
             Stroke stroke{pendingShape_->brush,std::move(points),{},pendingShape_->selection};stroke.symmetry=symmetry();layer().paint(std::move(stroke));pendingShape_.reset();markDirty();

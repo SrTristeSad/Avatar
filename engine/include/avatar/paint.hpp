@@ -145,8 +145,22 @@ struct RasterPatch {
     std::shared_ptr<const Image> image;
     int x{},y{};
 };
+enum class SurfaceMode { Linear, Radial, Stripes, Checker, Dots, ImagePattern };
+struct SurfaceStyle {
+    SurfaceMode mode{SurfaceMode::Linear};
+    Pixel first{0,0,0,255},second{0,0,0,0};
+    float opacity{1};
+    BrushImage image{};
+};
+struct SurfacePaint {
+    SurfaceStyle style;
+    Point start,end;
+    Rect area;
+};
+// Small material swatch, same sampler as the native rasterizer.
+Image surfacePreview(const SurfaceStyle& style,int width=240,int height=64);
 struct StrokeSymmetry { bool vertical{},horizontal{}; float axisX{},axisY{}; };
-struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; bool eraseSelection{}; std::optional<StrokeSymmetry> symmetry{}; };
+struct Stroke { Brush brush; std::vector<Point> points; std::vector<FillSpan> fill{}; SelectionPtr selection{}; std::optional<SelectionTransform> transform{}; std::optional<RasterPatch> patch{}; bool eraseSelection{}; std::optional<StrokeSymmetry> symmetry{}; std::optional<SurfacePaint> surface{}; };
 
 struct PieceKey {
     std::string catalog; // Retrato / corpo_inteiro
@@ -310,6 +324,7 @@ public:
     Rect sourceBounds() const noexcept {return sourceBounds_;}
     void setEditableMask(std::vector<std::uint8_t> mask);
     SelectionPtr selectRegion(Channel channel,int x,int y,int tolerance,bool contiguous)const;
+    bool paintSurface(Channel channel,SurfaceStyle style,Point start,Point end,SelectionPtr selection={});
     bool floodFill(Channel channel,int x,int y,Pixel color,FillOptions options,SelectionPtr selection={});
     std::array<std::uint64_t,6> renderStamp() const noexcept;
 private:
@@ -320,6 +335,7 @@ private:
     std::map<Channel, Layer> layers_;
     std::optional<Weave> weave_;
     Rect sourceBounds_;
+    SelectionPtr surfaceMask_; // Hard silhouette support shared across material operations.
     std::uint64_t sourceRevision_{},weaveRevision_{};
 };
 

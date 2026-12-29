@@ -174,6 +174,12 @@ void saveRecords(const std::filesystem::path& path,const Records& records){
 }
 std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int patchId=0){
     const auto& b=stroke.brush;
+    if(stroke.surface){
+        const auto& p=*stroke.surface;const auto& a=p.area;const auto& style=p.style;
+        return "surface,"+value(static_cast<int>(style.mode))+","+color(style.first)+","+color(style.second)+","+value(style.opacity)+","+
+            value(p.start.x)+","+value(p.start.y)+","+value(p.end.x)+","+value(p.end.y)+","+
+            value(a.x0)+","+value(a.y0)+","+value(a.x1)+","+value(a.y1)+","+value(selectionId)+","+value(imageId);
+    }
     if(stroke.eraseSelection)return "eraseSelection,"+value(selectionId);
     if(stroke.patch)return "patch,"+value(patchId)+","+value(stroke.patch->x)+","+value(stroke.patch->y);
     if(stroke.transform){
@@ -198,6 +204,21 @@ std::string strokeText(const Stroke& stroke,int imageId,int selectionId=0,int pa
     return s;
 }
 Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,int version=0,const std::map<int,BrushImage>* images=nullptr,const std::map<int,SelectionPtr>* selections=nullptr,const std::map<int,std::shared_ptr<const Image>>* patches=nullptr){
+    if(s.starts_with("surface,")){
+        if(legacy||version<11)throw std::runtime_error("unexpected surface operation");
+        auto h=split(s,',');if(h.size()!=15)throw std::runtime_error("invalid surface record");
+        int mode=number<int>(h[1]),mask=number<int>(h[13]),image=number<int>(h[14]);
+        if(mode<0||mode>static_cast<int>(SurfaceMode::ImagePattern)||mask<0||image<0||
+           ((mode==static_cast<int>(SurfaceMode::ImagePattern))!=(image!=0)))
+            throw std::runtime_error("invalid surface references");
+        SurfaceStyle style{static_cast<SurfaceMode>(mode),pixel(h[2]),pixel(h[3]),number<float>(h[4])};
+        Stroke result;
+        if(mask){if(!selections||!selections->contains(mask))throw std::runtime_error("missing surface selection");result.selection=selections->at(mask);}
+        if(image){if(!images||!images->contains(image))throw std::runtime_error("missing pattern image");style.image=images->at(image);}
+        result.surface=SurfacePaint{style,{number<float>(h[5]),number<float>(h[6]),1},{number<float>(h[7]),number<float>(h[8]),1},
+            {number<int>(h[9]),number<int>(h[10]),number<int>(h[11]),number<int>(h[12])}};
+        return result;
+    }
     if(s.starts_with("eraseSelection,")){
         if(legacy||version<9||!selections)throw std::runtime_error("unexpected selection erase");
         auto h=split(s,',');if(h.size()!=2)throw std::runtime_error("invalid selection erase");
@@ -446,11 +467,11 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                int requiredVersion=stroke.symmetry?10:stroke.eraseSelection||(stroke.selection&&stroke.selection->hasCoverage())?9:
+                int requiredVersion=stroke.surface?11:stroke.symmetry?10:stroke.eraseSelection||(stroke.selection&&stroke.selection->hasCoverage())?9:
                     stroke.patch?8:stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear?7:
                     stroke.transform?6:stroke.selection?5:!stroke.fill.empty()?4:3;
                 formatVersion=std::max(formatVersion,requiredVersion);
-                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.brush.image),selectionId(stroke.selection),patchId(stroke.patch));
+                r[l+".stroke."+std::to_string(++s)]=strokeText(stroke,imageId(stroke.surface?stroke.surface->style.image:stroke.brush.image),selectionId(stroke.selection),patchId(stroke.patch));
             }
         }
     }
@@ -466,8 +487,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10")){
-        const int version=*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10"||*format=="avatar-native-11")){
+        const int version=*format=="avatar-native-11"?11:*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){

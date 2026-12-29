@@ -100,6 +100,63 @@ Pixel sampleImage(const Image& image,float u,float v){
     }
     return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a)}:Pixel{};
 }
+Pixel mixSurface(Pixel first,Pixel second,float t){
+    t=std::clamp(t,0.f,1.f);
+    float a=f(first.a)*(1-t),b=f(second.a)*t,total=a+b;
+    if(total<=0)return {};
+    auto c=[&](std::uint8_t x,std::uint8_t y){return byte((f(x)*a+f(y)*b)/total);};
+    return {c(first.r,second.r),c(first.g,second.g),c(first.b,second.b),byte(total)};
+}
+SurfaceStyle checkedSurfaceStyle(SurfaceStyle s){
+    if(s.mode<SurfaceMode::Linear||s.mode>SurfaceMode::ImagePattern|| (s.mode==SurfaceMode::ImagePattern&&!s.image.get()))
+        throw std::invalid_argument("invalid surface style");
+    if(s.mode!=SurfaceMode::ImagePattern)s.image={};
+    s.opacity=unit(s.opacity);return s;
+}
+// Coordinates follow the drag direction. Pattern filtering uses a one-pixel transition.
+struct SurfaceSampler{
+    const SurfaceStyle& style;float sx,sy,ux,uy,length,cell;
+    SurfaceSampler(const SurfaceStyle& s,Point a,Point b):style(s),sx(a.x),sy(a.y){
+        float dx=b.x-a.x,dy=b.y-a.y;length=std::hypot(dx,dy);
+        ux=length>0?dx/length:1;uy=length>0?dy/length:0;
+        length=std::max(length,.01f);cell=std::max(4.f,length);
+    }
+    static float phase(float n){return n-std::floor(n);}
+    static float bands(float u,float period){
+        float q=phase(u/period)*period;
+        float d=q<period*.5f?std::min(q,period*.5f-q):-std::min(q-period*.5f,period-q);
+        return std::clamp(.5f-d,0.f,1.f);
+    }
+    static Pixel tiled(const Image& image,float u,float v){
+        float x=phase(u)*image.width()-.5f,y=phase(v)*image.height()-.5f;
+        int ix=static_cast<int>(std::floor(x)),iy=static_cast<int>(std::floor(y));
+        float fx=x-ix,fy=y-iy,a=0,r=0,g=0,b=0;
+        for(int j=0;j<2;++j)for(int i=0;i<2;++i){
+            auto p=image.at((ix+i+image.width())%image.width(),(iy+j+image.height())%image.height());
+            float w=(i?fx:1-fx)*(j?fy:1-fy)*f(p.a);
+            a+=w;r+=w*f(p.r);g+=w*f(p.g);b+=w*f(p.b);
+        }
+        return a>0?Pixel{byte(r/a),byte(g/a),byte(b/a),byte(a)}:Pixel{};
+    }
+    Pixel operator()(float x,float y)const{
+        float dx=x-sx,dy=y-sy,u=dx*ux+dy*uy,v=-dx*uy+dy*ux,t=0;
+        switch(style.mode){
+            case SurfaceMode::Linear:t=u/length;break;
+            case SurfaceMode::Radial:t=std::hypot(dx,dy)/length;break;
+            case SurfaceMode::Stripes:t=bands(u,cell);break;
+            case SurfaceMode::Checker:{float a=bands(u,2*cell),b=bands(v,2*cell);t=a+b-2*a*b;break;}
+            case SurfaceMode::Dots:{
+                float px=(phase(u/cell)-.5f)*cell,py=(phase(v/cell)-.5f)*cell;
+                t=std::clamp(std::hypot(px,py)-cell*.30f+.5f,0.f,1.f);break;
+            }
+            case SurfaceMode::ImagePattern:{
+                const auto& image=*style.image.get();
+                return tiled(image,u/cell,v/std::max(1.f,cell*image.height()/image.width()));
+            }
+        }
+        return mixSurface(style.first,style.second,t);
+    }
+};
 float textureCoverage(const Brush& brush,int x,int y){
     // Canvas-anchored, deterministic grain: no random state or per-dab seams.
     std::uint32_t h=static_cast<std::uint32_t>(x)*0x9e3779b9u
@@ -297,6 +354,22 @@ Rect patchRegion(const RasterPatch& patch,int w,int h){
     return intersect({patch.x,patch.y,patch.x+patch.image->width(),patch.y+patch.image->height()},{0,0,w,h});
 }
 void rasterize(detail::TiledRaster& target,const Stroke& s){
+    if(s.surface){
+        const auto& p=*s.surface;SurfaceSampler sample(p.style,p.start,p.end);
+        if(!p.style.opacity)return;
+        for(int y=p.area.y0;y<p.area.y1;++y){
+            auto run=[&](int left,int right){
+                for(int x=left;x<right;++x){
+                    float coverage=p.style.opacity*(s.selection&&s.selection->hasCoverage()?f(s.selection->coverage(x,y)):1.f);
+                    if(!coverage)continue;
+                    auto color=sample(x+.5f,y+.5f);if(color.a)target.set(x,y,over(target.at(x,y),color,coverage));
+                }
+            };
+            if(s.selection){for(auto span:s.selection->row(y))run(std::max(p.area.x0,span.x0),std::min(p.area.x1,span.x1));}
+            else run(p.area.x0,p.area.x1);
+        }
+        return;
+    }
     if(s.eraseSelection){
         for(auto run:s.selection->spans())for(int x=run.x0;x<run.x1;++x){
             auto p=target.at(x,run.y);
@@ -355,10 +428,21 @@ void validate(Stroke& s,int width,int height){
     if(s.symmetry){
         const auto& g=*s.symmetry;
         if((!g.vertical&&!g.horizontal)||!std::isfinite(g.axisX)||!std::isfinite(g.axisY)||g.axisX<0||g.axisX>width||g.axisY<0||g.axisY>height||
-           s.eraseSelection||s.patch||s.transform||!s.fill.empty())throw std::invalid_argument("invalid stroke symmetry");
+           s.eraseSelection||s.patch||s.transform||s.surface||!s.fill.empty())throw std::invalid_argument("invalid stroke symmetry");
     }
     if(s.selection&&(s.selection->width()!=width||s.selection->height()!=height||!s.selection->pixelCount()))
         throw std::invalid_argument("invalid stroke selection");
+    if(s.surface){
+        auto& p=*s.surface;
+        if(s.eraseSelection||s.patch||s.transform||s.symmetry||!s.points.empty()||!s.fill.empty()||s.brush.image.get()||
+           p.area.empty()||p.area.x0<0||p.area.y0<0||p.area.x1>width||p.area.y1>height)
+            throw std::invalid_argument("invalid surface operation");
+        if(static_cast<std::uint64_t>(p.area.width())*p.area.height()>16*1024*1024)
+            throw std::length_error("surface area exceeds 16 million pixels");
+        p.style=checkedSurfaceStyle(p.style);p.start=checkedPoint(p.start,width,height);p.end=checkedPoint(p.end,width,height);
+        if(std::hypot(p.end.x-p.start.x,p.end.y-p.start.y)<.01f)throw std::invalid_argument("surface direction is empty");
+        return;
+    }
     if(s.eraseSelection){
         if(!s.selection||!s.points.empty()||!s.fill.empty()||s.transform||s.patch||s.brush.image.get())
             throw std::invalid_argument("invalid selection erasure");
@@ -468,6 +552,16 @@ Brush makeBrushPreset(std::string_view id,Pixel color){
     throw std::invalid_argument("unknown brush preset");
 }
 
+Image surfacePreview(const SurfaceStyle& style,int width,int height){
+    if(width<1||height<1||width>512||height>512)throw std::invalid_argument("invalid surface swatch size");
+    auto s=checkedSurfaceStyle(style);Image image(width,height);
+    Point a{.0f,height*.5f,1},b{static_cast<float>(width),height*.5f,1};
+    if(s.mode==SurfaceMode::Radial){a.x=width*.5f;b.x=a.x+std::min(width,height)*.5f;}
+    else if(s.mode>=SurfaceMode::Stripes)b.x=std::max(4.f,height*.5f);
+    SurfaceSampler sample(s,a,b);
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){auto p=sample(x+.5f,y+.5f);p.a=byte(f(p.a)*s.opacity);image.at(x,y)=p.a?p:Pixel{};}
+    return image;
+}
 BrushImage::BrushImage(Image image){
     if(image.width()>maxDimension||image.height()>maxDimension)
         throw std::invalid_argument("brush image exceeds 512 pixels");
@@ -914,6 +1008,7 @@ void Layer::include(const Brush& brush,Point point,const StrokeSymmetry* symmetr
     });
 }
 void Layer::include(const Stroke& stroke){
+    if(stroke.surface)affected_=unite(affected_,stroke.surface->area);
     if(stroke.eraseSelection)affected_=unite(affected_,selectionBounds(*stroke.selection));
     if(stroke.patch)affected_=unite(affected_,patchRegion(*stroke.patch,raster_.width(),raster_.height()));
     if(stroke.transform){
@@ -1252,6 +1347,37 @@ Image Piece::fillReference(Channel channel)const{
 SelectionPtr Piece::selectRegion(Channel channel,int x,int y,int tolerance,bool contiguous)const{
     return std::make_shared<SelectionMask>(source_.width(),source_.height(),findFillSpans(fillReference(channel),editableMask_,x,y,tolerance,contiguous));
 }
+bool Piece::paintSurface(Channel channel,SurfaceStyle style,Point start,Point end,SelectionPtr selection){
+    auto current=layers_.find(channel);
+    if(current!=layers_.end()&&(!current->second.visible()||current->second.strokeActive()))return false;
+    style=checkedSurfaceStyle(std::move(style));
+    start=checkedPoint(start,source_.width(),source_.height());end=checkedPoint(end,source_.width(),source_.height());
+    if(!style.opacity||(style.mode!=SurfaceMode::ImagePattern&&!style.first.a&&!style.second.a)||
+       sourceBounds_.empty()||std::hypot(end.x-start.x,end.y-start.y)<.01f)return false;
+    if(selection&&(selection->width()!=source_.width()||selection->height()!=source_.height()))
+        throw std::invalid_argument("surface selection canvas mismatch");
+    if(!surfaceMask_){
+        std::vector<FillSpan> spans;
+        auto supported=[&](int x,int y){
+            auto i=static_cast<std::size_t>(y)*source_.width()+x;
+            return source_.pixels()[i].a&&(editableMask_.empty()||editableMask_[i]);
+        };
+        for(int y=sourceBounds_.y0;y<sourceBounds_.y1;++y){
+            int x=sourceBounds_.x0;
+            while(x<sourceBounds_.x1){
+                while(x<sourceBounds_.x1&&!supported(x,y))++x;
+                int left=x;
+                while(x<sourceBounds_.x1&&supported(x,y))++x;
+                if(left<x){if(spans.size()>=maxFillSpans)throw std::length_error("surface silhouette too fragmented");spans.push_back({y,left,x});}
+            }
+        }
+        surfaceMask_=std::make_shared<SelectionMask>(source_.width(),source_.height(),std::move(spans));
+    }
+    auto mask=selection?combineSelection(surfaceMask_,std::move(selection),SelectionMode::Intersect):surfaceMask_;
+    if(!mask->pixelCount())return false;
+    Stroke stroke;stroke.selection=mask;stroke.surface=SurfacePaint{std::move(style),start,end,selectionBounds(*mask)};
+    layer(channel).paint(std::move(stroke));return true;
+}
 bool Piece::floodFill(Channel channel,int x,int y,Pixel color,FillOptions options,SelectionPtr selection){
     if(x<0||x>=source_.width()||y<0||y>=source_.height())return false;
     options.opacity=unit(options.opacity);
@@ -1282,7 +1408,7 @@ Piece::Piece(Image source,std::vector<std::uint8_t> mask):source_(std::move(sour
     sourceBounds_=source_.alphaBounds();sourceRevision_=avatar::revision();
 }
 void Piece::setEditableMask(std::vector<std::uint8_t> mask){
-    validateMask(source_,mask);editableMask_=std::move(mask);weaveRevision_=avatar::revision();
+    validateMask(source_,mask);editableMask_=std::move(mask);surfaceMask_.reset();weaveRevision_=avatar::revision();
 }
 Layer& Piece::layer(Channel ch) {
     Blend b=Blend::Normal;

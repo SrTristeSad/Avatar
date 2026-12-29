@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 24, 0.24.0)
+# Avatar Studio Native — núcleo C++ (etapa 25, 0.25.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -916,9 +916,33 @@ com uma mesa digitalizadora e driver Windows Ink.
 - A prévia raster dos traços livres já inclui os reflexos; a prévia de contorno
   geométrica mostra a forma principal e os reflexos são pintados ao concluir.
 
+## Etapa 25 — Gradientes e padrões de materiais
+
+- Ferramenta **Gradiente / padrão** no painel Win32 de pintura. Arrastar define
+  origem, direção e comprimento; para padrões, o comprimento define a escala
+  (mínimo de 4 px). O painel oferece amostra, duas cores RGBA, inversão das
+  cores, opacidade e importação de PNG de até 512 × 512 px.
+- Gradientes lineares e radiais, listras, xadrez, pontos e repetição de PNG
+  com interpolação bilinear periódica e alfa pré-multiplicado. O PNG preserva
+  as cores e proporção do motivo, não depende do arquivo após a importação.
+- A pintura funciona nos canais de desenho, textura, sombra e luz.
+  O motor gera e reutiliza a máscara binária das regiões editáveis da peça;
+  intersecta com a seleção ativa (incluindo feather) sem aplicar duas vezes o
+  alfa original da peça. Todas as operações permanecem no histórico e usam o
+  compositor existente, preservando os PNGs originais.
+- Formato avatar-native-11 grava parâmetros, máscara e referência ao PNG
+  incorporado; versões 1–10 continuam legíveis. Sem a operação nova, grava
+  a menor versão necessária. Limite de área por operação: 16.777.216 pixels;
+  máscaras usam os limites existentes de fragmentação e cobertura.
+- Prévia da amostra no painel; no canvas, o arraste exibe uma linha de direção.
+  O material completo aparece ao soltar. O padrão não usa a simetria de
+  pincéis, e seus parâmetros não têm edição posterior direta na interface;
+  pode-se desfazer a aplicação e refazê-la com outras opções.
+
 ## Próximas migrações
 
-1. Gradientes, ferramentas para estampar padrões e editar acabamentos das roupas.
+1. Prévia interativa de materiais no canvas, ajustes de escala/rotação
+   e aperfeiçoamento de acabamentos das roupas.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -928,4 +952,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 23 passou no CI; a etapa 24 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 24 passou no CI; a etapa 25 requer nova compilação e validação visual.

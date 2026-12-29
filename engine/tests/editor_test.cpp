@@ -399,6 +399,35 @@ int main(){
     EditorSession assistReload(t.path,size);assistReload.open(assistFile);
     auto& reloadedAssist=assistReload.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing);
     CHECK(reloadedAssist.raster().pixels()==assistedLayer.raster().pixels()&&reloadedAssist.strokes().front().symmetry->axisX==64);
+    // Surface drag commits one operation; PNG pattern is embedded independently of the source file.
+    EditorSession surfaces(t.path,size);surfaces.setPaintTool(PaintTool::Surface);
+    SurfaceStyle gradient;gradient.first={200,20,40,255};gradient.second={20,20,80,0};
+    surfaces.setSurfaceStyle(gradient);
+    CHECK(surfaces.beginStroke(nativeView,10,10));surfaces.appendStroke(nativeView,40,50);
+    CHECK(surfaces.shapePreview().size()==2&&!surfaces.dirty());surfaces.cancelStroke();
+    CHECK(!surfaces.dirty()&&surfaces.engine().editedPiece(Category::Outfit)==nullptr);
+    CHECK(surfaces.beginStroke(nativeView,10,10));surfaces.endStroke();CHECK(!surfaces.dirty());
+    surfaces.setChannel(Channel::Shadow);
+    CHECK(surfaces.beginStroke(nativeView,10,10));surfaces.appendStroke(nativeView,40,50);surfaces.endStroke();
+    auto& shadow=surfaces.engine().editedPiece(Category::Outfit)->layer(Channel::Shadow);
+    CHECK(shadow.strokes().size()==1&&shadow.strokes().front().surface&&surfaces.dirty());
+    auto surfacePixels=shadow.raster().pixels();
+    CHECK(surfaces.undo()&&surfaces.redo()&&shadow.raster().pixels()==surfacePixels);
+    auto tileFile=t.path/"pattern.png";Image patternTile(4,4,{50,60,80,255});patternTile.at(1,1)={200,130,20,100};
+    savePng(tileFile,patternTile);surfaces.importSurfaceImage(tileFile);fs::remove(tileFile);
+    surfaces.setChannel(Channel::Texture);surfaces.selectAll();CHECK(surfaces.featherCurrentSelection(2));
+    CHECK(surfaces.beginStroke(nativeView,20,20));surfaces.appendStroke(nativeView,38,27);surfaces.endStroke();
+    const auto& patterned=surfaces.engine().editedPiece(Category::Outfit)->layer(Channel::Texture);
+    CHECK(patterned.strokes().front().surface->style.image.get()&&patterned.strokes().front().selection->hasCoverage());
+    auto patternedPixels=patterned.raster().pixels();
+    auto surfaceFile=t.path/"surfaces.avatar";surfaces.save(surfaceFile);
+    {std::ifstream in(surfaceFile);std::string line;bool v11=false;int imageCount=0;
+     while(std::getline(in,line)){if(line=="format=avatar-native-11")v11=true;if(line.starts_with("brushImage."))++imageCount;}CHECK(v11&&imageCount==1);}
+    EditorSession surfaceReload(t.path,size);surfaceReload.open(surfaceFile);
+    const auto* surfacePiece=surfaceReload.engine().editedPiece(Category::Outfit);
+    CHECK(surfacePiece->layer(Channel::Shadow).raster().pixels()==surfacePixels);
+    CHECK(surfacePiece->layer(Channel::Texture).raster().pixels()==patternedPixels);
+    CHECK(surfaceReload.engine().render().pixels()==surfaces.engine().render().pixels());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
     std::cout<<"Native editor controller: fill, geometric tools, eyedropper, batched input and project persistence passed\n";
 }

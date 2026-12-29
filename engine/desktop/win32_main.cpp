@@ -181,8 +181,14 @@ struct App{
         if(path.empty())return;
         std::filesystem::create_directories(path.parent_path());
         auto text=value.u8string();
-        std::ofstream out(path,std::ios::binary|std::ios::trunc);
-        if(!out.write(reinterpret_cast<const char*>(text.data()),static_cast<std::streamsize>(text.size())))throw std::runtime_error("cannot save export preferences");
+        auto tmp=path;tmp+=L".tmp-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+        try{
+            std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
+            if(!out.write(reinterpret_cast<const char*>(text.data()),static_cast<std::streamsize>(text.size())))throw std::runtime_error("cannot save path preferences");
+            out.close();if(!out)throw std::runtime_error("cannot close path preferences");
+            if(!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+                throw std::runtime_error("cannot replace path preferences");
+        }catch(...){std::error_code ec;std::filesystem::remove(tmp,ec);throw;}
     }
     void loadExportPrefs(){
         exportFolder=root;
@@ -266,32 +272,49 @@ struct App{
         std::filesystem::create_directories(materialPrefsPath.parent_path());
         session->saveMaterialLibrary(materialPrefsPath);
     }
-    explicit App(HINSTANCE h,std::filesystem::path initial,bool localPrefs=true,int canvasSize=2000):instance(h),root(std::move(initial)),useLocalPrefs(localPrefs){
-        session=std::make_unique<EditorSession>(root,canvasSize);
-        if(!session->engine().selected(Category::Body)&&!session->engine().catalog().list(Mode::WholeBody,Category::Body).empty())
-            session->engine().switchMode(Mode::WholeBody);
+    static std::unique_ptr<EditorSession> artSession(const std::filesystem::path& dir,int canvasSize,bool requireBody){
+        auto replacement=std::make_unique<EditorSession>(dir,canvasSize);
+        auto& engine=replacement->engine();
+        if(!engine.selected(Category::Body)&&!engine.catalog().list(Mode::WholeBody,Category::Body).empty()){
+            try{engine.switchMode(Mode::WholeBody);}catch(const std::exception&){if(requireBody)throw;}
+        }
+        if(requireBody){
+            if(!engine.selected(Category::Body))throw std::runtime_error("Pasta sem artes do Avatar. Selecione a pasta que contém assets/Retrato ou assets/corpo_inteiro.");
+            // Validate the initial set of PNGs before replacing the document.
+            (void)engine.renderPreview(std::min(500,canvasSize));
+        }
+        return replacement;
+    }
+    explicit App(HINSTANCE h,std::filesystem::path initial,bool localPrefs=true,int canvasSize=2000,
+                 bool restoreArtwork=true,std::filesystem::path prefsOverride={}):instance(h),root(std::move(initial)),useLocalPrefs(localPrefs){
         wchar_t local[MAX_PATH]{};
         if(useLocalPrefs&&SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local))){
-            brushPrefsPath=std::filesystem::path(local)/L"AvatarStudio"/L"brushes.avbrush";
-            loadLocalBrushPrefs();materialPrefsPath=brushPrefsPath.parent_path()/L"materials.avmaterial";loadLocalMaterialPrefs();exportPrefsPath=brushPrefsPath.parent_path();
+            exportPrefsPath=std::filesystem::path(local)/L"AvatarStudio";
+            brushPrefsPath=exportPrefsPath/L"brushes.avbrush";materialPrefsPath=exportPrefsPath/L"materials.avmaterial";
+        }else if(!prefsOverride.empty())exportPrefsPath=std::move(prefsOverride);
+        if(restoreArtwork&&!exportPrefsPath.empty()){
+            auto saved=readPath(exportPrefsPath/L"native-art-root.txt");
+            if(!saved.empty())try{
+                saved=normalizedArtRoot(std::move(saved));
+                session=artSession(saved,canvasSize,true);root=std::move(saved);
+            }catch(const std::exception&){/* Removed or damaged catalogue: use the normal startup location. */}
         }
+        if(!session)session=artSession(root,canvasSize,false);
+        if(useLocalPrefs){loadLocalBrushPrefs();loadLocalMaterialPrefs();}
         loadExportPrefs();
         bgBrush=CreateSolidBrush(background);panelBrush=CreateSolidBrush(panel);
         font=static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     }
     void replaceArtRoot(std::filesystem::path dir){
-        dir=normalizedArtRoot(std::move(dir));
-        auto replacement=std::make_unique<EditorSession>(dir,session->engine().canvasSize());
-        auto& engine=replacement->engine();
-        if(!engine.selected(Category::Body)&&!engine.catalog().list(Mode::WholeBody,Category::Body).empty())engine.switchMode(Mode::WholeBody);
-        if(!engine.selected(Category::Body))throw std::runtime_error("Pasta sem artes do Avatar. Selecione a pasta que contém assets/Retrato ou assets/corpo_inteiro.");
-        // Validate the initial set of PNGs before replacing the open document.
-        (void)engine.renderPreview(std::min(500,engine.canvasSize()));
+        dir=std::filesystem::absolute(normalizedArtRoot(std::move(dir)));
+        auto replacement=artSession(dir,session->engine().canvasSize(),true);
         replacement->copyBrushPreferencesFrom(*session);replacement->copyMaterialLibraryFrom(*session);
         session=std::move(replacement);
         if(exportFolder==root)exportFolder=dir;
         root=std::move(dir);project.clear();view.reset();scrollY=0;
         refreshMaterialList();sync();layout();requestFrame();
+        if(!exportPrefsPath.empty())try{writePath(exportPrefsPath/L"native-art-root.txt",root);}
+        catch(const std::exception&){error(std::runtime_error("O acervo foi aberto, mas não foi possível memorizar a pasta."));}
     }
     ~App(){DeleteObject(bgBrush);DeleteObject(panelBrush);}
     HWND control(int id)const{for(auto w:widgets)if(w.id==id)return w.hwnd;return nullptr;}
@@ -1304,7 +1327,7 @@ struct App{
             case Background:e.setBackground(checked(id));session->markDirty();break;
             case Raw:e.setRawPreview(checked(id));session->markDirty();break;
             case EffectsEnabled:e.setEffectsEnabled(checked(id));e.setRawPreview(false);session->markDirty();sync();break;
-            case Random:session->clearSelection();e.randomize();session->markDirty();sync();break;
+            case Random:e.randomize();session->clearSelection();session->markDirty();sync();break;
             case RandomColor:e.randomColors();session->markDirty();sync();break;
             case Color1:case Color2:case Color3:{auto slot=static_cast<unsigned>(id-Color1);auto p=session->color(slot);if(colorDialog(window,p))session->setColor(slot,p);sync();break;}
             case CancelTransform:activePen=0;panning=false;cancelPaint();if(GetCapture()==canvas)ReleaseCapture();return;
@@ -1568,7 +1591,18 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_DESTROY:KillTimer(hwnd,1);PostQuitMessage(0);return 0;
             default:break;
         }
-    }catch(const std::exception& e){app->error(e);if(msg==WM_CREATE)return -1;}
+    }catch(const std::exception& e){
+        // In particular, never let DefWindowProc close the document after
+        // a failed stroke commit or failed save/preferences operation.
+        if(msg==WM_COMMAND){
+            const int id=LOWORD(wp);
+            if(id==ModeBox||id==AssetBox||id==EyeShapeBox||(id>=Gallery0&&id<=Gallery5)||(id>=Shape0&&id<=Shape4)||(id>=Iris0&&id<=Iris7))
+                try{app->sync();app->requestFrame();}catch(const std::exception&){}
+        }
+        app->error(e);
+        if(msg==WM_CREATE)return -1;
+        if(msg==WM_CLOSE||msg==WM_COMMAND||msg==WM_TIMER||msg==WM_HSCROLL)return 0;
+    }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 void checkUi(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
@@ -1632,13 +1666,33 @@ void smokeEmpty(App& app,const std::filesystem::path& fixture){
             "empty catalog must disable export");
     SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(TabPaint,BN_CLICKED),reinterpret_cast<LPARAM>(app.control(TabPaint)));
     checkUi(!app.session->canPaint()&&!IsWindowEnabled(app.control(BrushSize)),"empty catalog must disable painting");
-    app.replaceArtRoot(fixture/"art"/"assets");app.render();
+    app.exportPrefsPath=fixture/"preferences";
+    app.replaceArtRoot(fixture/L"artes ç"/"assets");app.render();
     checkUi(app.session->engine().selected(Category::Body)&&IsWindowEnabled(app.control(Export)),
             "valid assets root did not enable export");
     auto root=app.root;auto before=app.session->engine().state().palette;
+    SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(TabParts,BN_CLICKED),0);
+    app.choose(CategoryBox,0);SendMessageW(app.panelHost,WM_COMMAND,MAKEWPARAM(CategoryBox,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(CategoryBox)));
+    checkUi(app.testError.empty()&&app.selected(AssetBox)==0,"body selection not synchronized");
+    app.choose(AssetBox,1);SendMessageW(app.panelHost,WM_COMMAND,MAKEWPARAM(AssetBox,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(AssetBox)));
+    checkUi(!app.testError.empty()&&app.session->engine().selected(Category::Body)==1&&app.selected(AssetBox)==0,
+            "invalid PNG changed selected body or left controls inconsistent");
+    app.testError.clear();
+    checkUi(App::readPath(app.exportPrefsPath/L"native-art-root.txt")==root,"art root preference not saved");
+    {
+        App restarted(app.instance,fixture/"empty",false,128,true,app.exportPrefsPath);
+        checkUi(restarted.root==root&&restarted.session->engine().selected(Category::Body),"art root not restored on restart");
+        App explicitRoot(app.instance,fixture/"empty",false,128,false,app.exportPrefsPath);
+        checkUi(explicitRoot.root==fixture/"empty"&&!explicitRoot.session->engine().selected(Category::Body),"explicit root ignored");
+    }
     bool rejected=false;try{app.replaceArtRoot(fixture/"empty");}catch(const std::runtime_error&){rejected=true;}
     checkUi(rejected&&app.root==root&&app.session->engine().state().palette==before&&app.session->engine().selected(Category::Body),
             "invalid asset folder discarded open document");
+    App::writePath(app.exportPrefsPath/L"native-art-root.txt",fixture/"empty");
+    {
+        App fallback(app.instance,root,false,128,true,app.exportPrefsPath);
+        checkUi(fallback.root==root&&fallback.session->engine().selected(Category::Body),"stale art root broke startup");
+    }
     auto pref=fixture/"path.txt";
     {std::ofstream f(pref,std::ios::binary);f<<"C:\\Arte\r\n";}
     checkUi(App::readPath(pref)==std::filesystem::path(L"C:\\Arte"),"normal CRLF preference rejected");
@@ -1665,7 +1719,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             fixture=std::filesystem::temp_directory_path()/(L"AvatarNativeSmoke-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
             root=smokeEmptyMode?fixture/"empty":fixture;
             std::filesystem::create_directories(root);
-            auto art=smokeEmptyMode?fixture/"art":root;
+            auto art=smokeEmptyMode?fixture/L"artes ç":root;
             int size=smokeFull?2000:128;
             for(auto mode:{Mode::Portrait,Mode::WholeBody})for(auto cat:{Category::Body,Category::Outfit}){
                 auto dir=art/"assets"/modeDirectory(mode)/categoryDirectory(cat);
@@ -1674,9 +1728,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 int edge=size/16;
                 for(int y=edge;y<size-edge;++y)for(int x=edge;x<size-edge;++x)image.at(x,y)=cat==Category::Body?Pixel{255,255,255,255}:Pixel{255,0,255,255};
                 savePng(dir/"001.png",image);
+                if(smokeEmptyMode&&mode==Mode::Portrait&&cat==Category::Body)
+                    std::ofstream(dir/"002.png")<<"damaged PNG";
             }
         }
-        App app(instance,root,!smoke,smoke&&!smokeFull?128:2000);
+        App app(instance,root,!smoke,smoke&&!smokeFull?128:2000,argc<=1);
         WNDCLASSW main{};main.lpfnWndProc=MainProc;main.hInstance=instance;main.lpszClassName=windowClass;
         main.hCursor=LoadCursorW(nullptr,IDC_ARROW);main.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         WNDCLASSW canvas{};canvas.lpfnWndProc=CanvasProc;canvas.hInstance=instance;canvas.lpszClassName=canvasClass;

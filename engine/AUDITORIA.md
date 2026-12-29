@@ -75,3 +75,25 @@ aos painéis existentes; nenhuma foi removida ou ampliada nesta revisão.
   de tamanho do pincel por notificação Win32, abertura sem acervo,
   troca de pasta, resolução de prévia e exportação reais de 2000 × 2000.
   As artes são sintéticas; não substituem a auditoria visual no Windows 10.
+
+## Auditoria de estabilidade 0.28.2
+
+- A seleção de PNG valida o arquivo e as dimensões antes de substituir a peça.
+  Mudar de catálogo, aleatorizar e reiniciar também validam antes de concluir;
+  uma falha preserva a composição anterior e os controles voltam à seleção real.
+- Carregar um projeto verifica os PNGs selecionados dos dois catálogos antes
+  de trocar de documento, inclusive peças sem pinturas. Importar TXT sem o
+  catálogo original não converte silenciosamente as seleções em peças vazias.
+  Projetos nativos salvos com somente um catálogo podem ser abertos depois
+  da instalação do segundo (o primeiro corpo do novo catálogo é selecionado).
+- A pasta de artes escolhida é mantida nas preferências locais e reaberta
+  automaticamente. Se o caminho salvo desaparecer ou deixar de ser válido,
+  o editor volta à localização normal; um caminho explícito na linha de comando
+  tem precedência. A gravação de preferências usa arquivo temporário e substituição.
+- Exceções durante a conclusão de traços ao fechar não são encaminhadas ao
+  fechamento padrão do Windows. O usuário pode recuperar a sessão.
+- Regressões: PNG corrompido e dimensões incorretas, seleção/mudança de modo
+  inválida sem alteração do avatar, importação sem acervo, catálogo adicionado
+  posteriormente, preferência UTF-8 com acentos, reinício e fallback.
+- Sem ferramentas novas, sem mudança do formato de projeto. A validação com
+  o acervo privado e uma instalação física de Windows 10 continua necessária.

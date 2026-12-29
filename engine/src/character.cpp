@@ -66,6 +66,8 @@ void CharacterEngine::resetCurrentMode(){
     for(auto cat:{Category::Body,Category::CompleteHair,Category::Eyes,Category::Brows,
                   Category::Mouth,Category::Nose,Category::Outfit,Category::Shoes})
         if(!catalog_.list(mode_,cat).empty())defaults.selected[index(cat)]=1;
+    // Verify default assets before discarding edits.
+    try{validateSelection(mode_,defaults);}catch(...){prune();throw;}
     std::erase_if(loaded_,[&](const auto& entry){return entry.first.mode==mode_;});
     std::erase_if(finishes_,[&](const auto& entry){return entry.first.mode==mode_;});
     current()=defaults;clearRenderCache();
@@ -101,7 +103,12 @@ Finish& CharacterEngine::finish(Category category){
     if(category==Category::Body)defaults.textureAmount=.35f;
     return finishes_.try_emplace(Key{mode_,category,asset.filename},defaults).first->second;
 }
-void CharacterEngine::switchMode(Mode mode){index(mode);mode_=mode;prune();}
+void CharacterEngine::switchMode(Mode mode){
+    auto i=index(mode);
+    if(mode==mode_)return;
+    try{validateSelection(mode,states_[i]);}catch(...){prune();throw;}
+    mode_=mode;prune();
+}
 void CharacterEngine::setBackground(bool enabled){current().backgroundOn=enabled;}
 void CharacterEngine::setBrowsInFront(bool enabled){current().browsInFront=enabled;}
 void CharacterEngine::setRawPreview(bool enabled){current().rawPreview=enabled;}
@@ -114,6 +121,7 @@ void CharacterEngine::select(Category category,int ordinal){
         throw std::out_of_range("invalid selection");
     if(category==Category::Body&&ordinal==0&&!catalog_.list(mode_,category).empty())
         throw std::invalid_argument("body cannot be deselected");
+    if(ordinal>0)(void)load(mode_,category,ordinal); // Validate before changing mutually exclusive pieces.
     s[i]=ordinal;
     if(ordinal>0){
         auto clear=[&](Category c){s[index(c)]=0;};
@@ -123,6 +131,10 @@ void CharacterEngine::select(Category category,int ordinal){
         if(category==Category::Upper||category==Category::Lower)clear(Category::Outfit);
     }
     prune();
+}
+void CharacterEngine::validateSelection(Mode mode,const CharacterState& state){
+    for(int i=1;i<=static_cast<int>(categoryCount);++i)
+        if(int n=state.selected[i-1];n>0)(void)load(mode,static_cast<Category>(i),n);
 }
 void CharacterEngine::prune(){
     // Only the selected unedited originals are cached. Explicitly edited
@@ -145,9 +157,15 @@ CharacterEngine::Loaded& CharacterEngine::load(Mode mode,Category category,int n
     Key key{mode,category,asset.filename};
     auto it=loaded_.find(key);
     if(it!=loaded_.end())return it->second;
-    auto original=loadPng(asset.path);
-    if(original.width()!=size_||original.height()!=size_)
-        throw std::runtime_error("asset must match the avatar canvas dimensions");
+    auto original=[&]{try{
+        auto image=loadPng(asset.path);
+        if(image.width()!=size_||image.height()!=size_)
+            throw std::runtime_error("PNG dimensions must match the avatar canvas ("+std::to_string(size_)+" x "+std::to_string(size_)+")");
+        return image;
+    }catch(const std::exception& error){
+        auto path=asset.path.u8string();
+        throw std::runtime_error(std::string(reinterpret_cast<const char*>(path.data()),path.size())+": "+error.what());
+    }}();
     return loaded_.emplace(std::move(key),Loaded{Piece(std::move(original)),false}).first->second;
 }
 void CharacterEngine::prepareEditable(Loaded& loaded,Mode mode,Category category,int n){

@@ -48,5 +48,22 @@ int main(){
     CHECK(!e.editedPiece(Category::Outfit));
     s.setMode(Mode::WholeBody);CHECK(e.state().palette.skin==Pixel(1,2,3,255)&&e.finish(Category::Outfit).textureStyle==4);
     s.setMode(Mode::Portrait);s.resetAvatar();CHECK(e.state().palette==Palette{}&&e.selected(Category::Body)==1);
+    // Import must not silently erase ordinal selections when the user
+    // forgot to install the original Lua artwork.
+    auto legacy=temp.path/"legacy-empty.txt";
+    {std::ofstream f(legacy);f<<"mode=Retrato\npart1=1\npart9=1\n";}
+    EditorSession empty(temp.path/"empty",n);bool needsArt=false;
+    try{empty.open(legacy);}catch(const std::runtime_error&){needsArt=true;}
+    CHECK(needsArt&&!empty.dirty()&&!empty.engine().selected(Category::Body));
+    // A legitimate project created with only one catalogue remains readable
+    // if the user installs the second catalogue later.
+    auto single=temp.path/"single";
+    auto bodyDir=single/"assets"/modeDirectory(Mode::Portrait)/categoryDirectory(Category::Body);
+    std::filesystem::create_directories(bodyDir);savePng(bodyDir/"001.png",Image(n,n,Pixel{255,255,255,255}));
+    CharacterEngine one(single,n);auto onePath=temp.path/"single.avatar";one.saveProject(onePath);
+    auto otherDir=single/"assets"/modeDirectory(Mode::WholeBody)/categoryDirectory(Category::Body);
+    std::filesystem::create_directories(otherDir);savePng(otherDir/"001.png",Image(n,n,Pixel{255,255,255,255}));
+    CharacterEngine both(single,n);auto report=both.loadProject(onePath);
+    CHECK(!report.legacy&&!report.warnings.empty());both.switchMode(Mode::WholeBody);CHECK(both.selected(Category::Body)==1);
     std::cout<<"Legacy parity: palette, presets, tint, clearing, independent resets, PNG/project export passed\n";
 }

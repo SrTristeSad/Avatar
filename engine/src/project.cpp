@@ -575,7 +575,12 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             auto p=prefix(mode);auto& s=next.states_[mi(mode)];
             fields(s,[&](const char* name,auto& v){readValue(v,required(p+name));});normalize(s);
             for(int i=1;i<=14;++i){auto& token=required(p+"part"+std::to_string(i));s.selected[i-1]=token=="-"?0:ordinal(next.catalog_,mode,categoryFrom(i),token);}
-            if(!s.selected[0]&&!next.catalog_.list(mode,Category::Body).empty())throw std::runtime_error("body missing from project selection");
+            if(!s.selected[0]&&!next.catalog_.list(mode,Category::Body).empty()){
+                // A project saved with an empty second catalogue can be opened
+                // after that catalogue has been installed.
+                s.selected[0]=1;
+                warn(report,"Body added to previously empty catalogue.");
+            }
         }
         std::map<int,BrushImage> images;
         for(const auto& [key,v]:r){
@@ -705,6 +710,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         if(m&&*m!="Retrato"&&*m!="corpo_inteiro")throw std::runtime_error("unknown legacy mode");
         next.mode_=m&&*m=="corpo_inteiro"?Mode::WholeBody:Mode::Portrait;
         auto mode=next.mode_;auto& s=next.current();
+        if(next.catalog_.list(mode,Category::Body).empty())
+            throw std::runtime_error("Select the original artwork catalogue before importing this TXT project");
         bool recognized=false;
         fields(s,[&](const char* name,auto& v){if(auto text=find(name)){readValue(v,*text);recognized=true;}});
         if(!find("eyeStyleRight"))s.eyes.rightStyle=s.eyes.style;
@@ -761,6 +768,12 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         }
         warn(report,"Legacy TXT imported: old mask strokes are replayed at native resolution; appearance may differ slightly.");
     }
+    // Validate every referenced selected original, even pieces without paint.
+    // Validate the inactive catalogue first and reclaim its unedited images.
+    auto inactive=next.mode_==Mode::Portrait?Mode::WholeBody:Mode::Portrait;
+    next.validateSelection(inactive,next.states_[mi(inactive)]);
+    next.prune();
+    next.validateSelection(next.mode_,next.current());
     next.prune();
     next.trimMemory();
     *this=std::move(next);

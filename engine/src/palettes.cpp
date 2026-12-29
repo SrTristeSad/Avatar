@@ -69,7 +69,9 @@ std::string CharacterEngine::randomColors(){
     return t.name;
 }
 PaletteDraw CharacterEngine::randomize(){
+    auto before=current();
     auto& bag=bags_[mode_==Mode::Portrait?0:1];
+    auto savedBag=bag;
     if(bag.remaining.empty()){
         bag.remaining={0,1,2,3,4,5};
         std::shuffle(bag.remaining.begin(),bag.remaining.end(),rng_);
@@ -89,6 +91,8 @@ PaletteDraw CharacterEngine::randomize(){
     };
     exclusive(Category::CompleteHair,Category::BackHair,Category::FrontHair);
     exclusive(Category::Outfit,Category::Upper,Category::Lower);
+    try{validateSelection(mode_,current());}
+    catch(...){current()=before;bag=std::move(savedBag);prune();throw;}
     prune();
     return {randomColors(),group+1};
 }

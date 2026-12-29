@@ -140,6 +140,14 @@ int main(){
     }
     bool missing=false;try{restored.loadProject(broken);}catch(const std::runtime_error&){missing=true;}
     CHECK(missing&&restored.render().pixels()==second.pixels());
+    // A native save references originals that may have been damaged since
+    // saving. Validate unpainted selected images before replacing the session.
+    auto damaged=temp.path/"assets"/modeDirectory(Mode::WholeBody)/categoryDirectory(Category::Body)/"001.png";
+    savePng(damaged,Image(4,4));
+    auto previous=restored.state();auto previousFrame=restored.render();
+    bool damagedRejected=false;try{restored.loadProject(project);}catch(const std::runtime_error&){damagedRejected=true;}
+    CHECK(damagedRejected&&restored.state()==previous&&restored.render().pixels()==previousFrame.pixels());
+    savePng(damaged,body);
     // Recreate v1 and v2 record layouts without the new image strokes.
     for(int version:{1,2}){
         auto old=temp.path/("saved-v"+std::to_string(version)+".avatar");

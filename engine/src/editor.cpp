@@ -87,8 +87,8 @@ void EditorSession::setChannel(Channel c){
     if(c<Channel::Drawing||c>Channel::Light)throw std::invalid_argument("invalid painting channel");
     cancelStroke();channel_=c;
 }
-void EditorSession::setMode(Mode m){cancelStroke();if(engine_.mode()!=m)selection_.reset();engine_.switchMode(m);markDirty();}
-void EditorSession::select(int ordinal){cancelStroke();if(engine_.selected(category_)!=ordinal)selection_.reset();engine_.select(category_,ordinal);markDirty();}
+void EditorSession::setMode(Mode m){cancelStroke();auto before=engine_.mode();engine_.switchMode(m);if(before!=m){selection_.reset();markDirty();}}
+void EditorSession::select(int ordinal){cancelStroke();auto before=engine_.selected(category_);engine_.select(category_,ordinal);if(before!=ordinal){selection_.reset();markDirty();}}
 void EditorSession::rememberBrush(){
     if(activePreset_==brushPresets().size())imageBrush_=brush_;
     else modifiedPresets_[activePreset_]=brush_;
@@ -723,14 +723,14 @@ void EditorSession::setEyeStyle(EyeSide side,int style){
     cancelStroke();
     auto& e=engine_.eyes();
     bool changedStyle=(side==EyeSide::Right?e.rightStyle:e.style)!=style;
-    if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}
-    else{e.style=style;if(!e.heterochromia)e.rightStyle=style;}
-    engine_.setRawPreview(false);
     // Shapes 1–3 have one or both eyes closed. Model 4 has both open.
     int shape=engine_.selected(Category::Eyes);
     bool closed=shape<=1||(side==EyeSide::Left&&shape==2)||(side==EyeSide::Right&&shape==3);
     int count=static_cast<int>(engine_.catalog().list(engine_.mode(),Category::Eyes).size());
     if(closed&&count>=2)engine_.select(Category::Eyes,std::min(count,4));
+    if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}
+    else{e.style=style;if(!e.heterochromia)e.rightStyle=style;}
+    engine_.setRawPreview(false);
     if(changedStyle&&style>=30){
         static constexpr std::array<std::uint32_t,9> suggested{0xC9273C,0xB8223F,0xD33F48,0xAB94D1,0xDFDEED,0x71C8EF,0xEDB142,0xD96A35,0xE9C766};
         auto c=suggested[style-30];auto value=Pixel{static_cast<std::uint8_t>(c>>16),static_cast<std::uint8_t>(c>>8),static_cast<std::uint8_t>(c),255};

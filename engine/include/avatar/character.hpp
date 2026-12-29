@@ -198,6 +198,7 @@ private:
     std::array<ShuffleBag,2> bags_;
     std::mt19937 rng_{std::random_device{}()};
     void prune();
+    void validateSelection(Mode mode,const CharacterState& state);
     struct MaterialSignature {
         Mode mode{};
         int ordinal{};

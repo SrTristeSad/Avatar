@@ -1,6 +1,6 @@
 # Avatar Studio — 1.6
 
-> **Avatar Studio Native 0.28.1 — Windows x64:** editor C++20 com interface Win32. [Baixe o ZIP portátil do build Windows](https://github.com/SrTristeSad/Avatar/actions/workflows/native-windows.yml) (artefato Avatar-Studio-Native-Windows-x64), extraia e execute AvatarStudio.exe. Escolha a pasta do acervo privado em Artes. Não é necessário instalar Lua/LÖVE ou compilar. Consulte [a auditoria da migração](engine/AUDITORIA.md) e [as instruções](engine/PORTABLE-WINDOWS.txt). A versão Lua 1.6 está preservada abaixo para compatibilidade.
+> **Avatar Studio Native 0.28.2 — Windows x64:** editor C++20 com interface Win32. [Baixe o ZIP portátil do build Windows](https://github.com/SrTristeSad/Avatar/actions/workflows/native-windows.yml) (artefato Avatar-Studio-Native-Windows-x64), extraia e execute AvatarStudio.exe. Escolha a pasta do acervo privado em Artes; ela será memorizada para as próximas aberturas. Não é necessário instalar Lua/LÖVE ou compilar. Consulte [a auditoria da migração](engine/AUDITORIA.md) e [as instruções](engine/PORTABLE-WINDOWS.txt). A versão Lua 1.6 está preservada abaixo para compatibilidade.
 
 Editor local de avatares em Lua / LÖVE 11.5 para Windows e outras plataformas compatíveis.
 

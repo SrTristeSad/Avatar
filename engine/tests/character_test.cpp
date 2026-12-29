@@ -147,9 +147,23 @@ int main(){
     CharacterEngine empty(root/"missing",size);
     CHECK(empty.render().at(0,0).a==0);
     asset(root,full,Category::Shoes,"001.png",Image(4,4));
-    CharacterEngine invalid(root,size);invalid.switchMode(full);
+    CharacterEngine invalid(root,size);
+    auto portraitBefore=invalid.render();auto before=invalid.state();
     rejected=false;
-    try{(void)invalid.render();}catch(const std::runtime_error&){rejected=true;}
-    CHECK(rejected);
+    try{invalid.switchMode(full);}catch(const std::runtime_error&){rejected=true;}
+    CHECK(rejected&&invalid.mode()==portrait&&invalid.state()==before&&invalid.render().pixels()==portraitBefore.pixels());
+    // A damaged selected PNG cannot replace a usable piece, even when the
+    // category is mutually exclusive or randomization touches many pieces.
+    auto portraitShoe=root/"assets"/modeDirectory(portrait)/categoryDirectory(Category::Shoes);
+    fs::create_directories(portraitShoe);std::ofstream(portraitShoe/"001.png")<<"invalid image";
+    CharacterEngine broken(root,size);
+    broken.select(Category::Shoes,0);auto clean=broken.render();before=broken.state();
+    rejected=false;
+    try{broken.select(Category::Shoes,1);}catch(const std::runtime_error&){rejected=true;}
+    CHECK(rejected&&broken.state()==before&&broken.render().pixels()==clean.pixels());
+    rejected=false;try{broken.randomize();}catch(const std::runtime_error&){rejected=true;}
+    CHECK(rejected&&broken.state()==before&&broken.render().pixels()==clean.pixels());
+    rejected=false;try{broken.resetCurrentMode();}catch(const std::runtime_error&){rejected=true;}
+    CHECK(rejected&&broken.state()==before&&broken.render().pixels()==clean.pixels());
     std::cout<<"Avatar catalog, PNG, composition and painting tests passed\n";
 }

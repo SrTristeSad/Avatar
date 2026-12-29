@@ -91,3 +91,19 @@ O fluxo independente ClamAV foi ajustado para usar a configuração padrão da
 distribuição e aguardar bases oficiais atualizadas; qualquer ausência de
 base, erro ou detecção falha a inspeção. Não interfere no bloqueio Defender
 nem libera artefatos. Não houve mudança no código do aplicativo.
+
+## Resultado independente ClamAV — 29/12/2026
+
+A [execução 52549902765](https://github.com/SrTristeSad/Avatar/actions/runs/52549902765),
+job 162589211358, concluiu todas as etapas com sucesso. O serviço oficial
+atualizou as bases main (63), daily (28225) e bytecode (339) no mesmo dia.
+O aviso NotifyClamd se refere à ausência de configuração do daemon clamd;
+a inspeção foi feita pelo programa independente clamscan, que carregou as
+bases oficiais e concluiu normalmente. O SHA-256 do EXE histórico foi
+confirmado antes da análise. ClamAV 1.5.5 registrou 3.628.216 assinaturas,
+6 arquivos examinados e 0 arquivos infectados. Cada arquivo, inclusive
+AvatarStudio.exe, recebeu resultado OK. Nenhum arquivo foi executado.
+
+Esse resultado independente não resolve a divergência com o Defender do
+usuário, nem substitui a análise da Microsoft ou o teste em Windows 10.
+O incidente permanece aberto e a publicação de binários bloqueada.

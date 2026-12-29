@@ -38,6 +38,22 @@ executar nem distribuir o programa. O fluxo de distribuição permanece
 bloqueado caso a validação antivírus obrigatória falhe. O código de
 produção e as funcionalidades não foram modificados nesta etapa.
 
+## Correção da validação do ambiente
+
+Na [compilação de segurança 52547863796](https://github.com/SrTristeSad/Avatar/actions/runs/52547863796),
+os 26 testes passaram, mas o novo controle de escopo detectou que a pasta de
+empacotamento do runner GitHub estava excluída da análise do Defender. A
+publicação foi bloqueada. Os resultados negativos anteriores do arquivo
+original não podem ser tratados como verificações conclusivas enquanto o
+escopo da análise não for confirmado. A causa da detecção no Windows 10 do
+usuário continua desconhecida.
+
+A auditoria agora verifica os mesmos arquivos em uma pasta dedicada e exige
+que o próprio Defender confirme que cada arquivo está dentro do escopo de
+inspeção. Não cria ou altera exclusões, não desativa proteções e não altera
+o código de produção. A publicação do candidato depende de ambas as
+inspeções, do original e do pacote recém-compilado.
+
 ## Próximo passo
 
 Submeter, com consentimento do mantenedor, uma cópia exata do EXE original

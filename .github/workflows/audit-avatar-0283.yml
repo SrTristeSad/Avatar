@@ -1,9 +1,5 @@
 name: Security audit of reported Avatar 0.28.3 artifact
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/audit-avatar-0283.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,12 +17,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 52475758932 --name Avatar-Studio-Native-Windows-x64 --dir original-0283 --repo "$env:GITHUB_REPOSITORY"
+          $original = "$($env:SystemDrive)\AvatarSecurityAudit-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-original"
+          New-Item -ItemType Directory -Path $original -ErrorAction Stop | Out-Null
+          gh run download 52475758932 --name Avatar-Studio-Native-Windows-x64 --dir $original --repo "$env:GITHUB_REPOSITORY"
           if ($LASTEXITCODE -ne 0) { throw 'Original artifact could not be retrieved.' }
+          "AVATAR_ORIGINAL_DIR=$original" >> $env:GITHUB_ENV
       - name: Scan exact reported binary
         shell: pwsh
         run: |
-          ./.github/scripts/Verify-Defender.ps1 -Directory original-0283 -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9
+          ./.github/scripts/Verify-Defender.ps1 -Directory $env:AVATAR_ORIGINAL_DIR -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9
 
   original-clamav:
     # Independent, static malware scan of the exact historical artifact.

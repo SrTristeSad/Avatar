@@ -11,8 +11,29 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
+  original-baseline:
+    # Recheck the historical incident in a directory outside the hosted runner
+    # checkout exclusions. The scanner itself must confirm the path is in scope.
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Recheck exact original in Defender-protected directory
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $original = "$($env:SystemDrive)\AvatarSecurityAudit-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-original"
+          New-Item -ItemType Directory -Path $original -ErrorAction Stop | Out-Null
+          gh run download 52475758932 --name Avatar-Studio-Native-Windows-x64 --dir $original --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw 'Original artifact could not be retrieved.' }
+          ./.github/scripts/Verify-Defender.ps1 -Directory $original -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9
   windows:
+    needs: original-baseline
     # This hosted image previously completed the mandatory Defender scan successfully.
     # Keep the application build options and release gate unchanged.
     runs-on: windows-2022
@@ -37,26 +58,33 @@ jobs:
       - name: Package portable Windows editor
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build-native/Release/avatar_studio.exe dist/AvatarStudio.exe
-          Copy-Item engine/PORTABLE-WINDOWS.txt dist/LEIA-ME.txt
-          Copy-Item engine/AUDITORIA.md dist/AUDITORIA.md
-          Copy-Item .github/SECURITY-INCIDENT-0283.md dist/SEGURANCA.md
-          Copy-Item engine/third_party/krita/COPYING.LIB dist/COPYING.LIB
+          # Package in a dedicated directory so the verified files themselves are
+          # uploaded only after Defender confirms that they were not excluded.
+          $package = "$($env:SystemDrive)\AvatarSecurityAudit-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-candidate"
+          New-Item -ItemType Directory -Path $package -ErrorAction Stop | Out-Null
+          $exe = Join-Path $package 'AvatarStudio.exe'
+          $builtHash = (Get-FileHash build-native/Release/avatar_studio.exe -Algorithm SHA256).Hash
+          Copy-Item build-native/Release/avatar_studio.exe $exe
+          Copy-Item engine/PORTABLE-WINDOWS.txt (Join-Path $package 'LEIA-ME.txt')
+          Copy-Item engine/AUDITORIA.md (Join-Path $package 'AUDITORIA.md')
+          Copy-Item .github/SECURITY-INCIDENT-0283.md (Join-Path $package 'SEGURANCA.md')
+          Copy-Item engine/third_party/krita/COPYING.LIB (Join-Path $package 'COPYING.LIB')
           foreach ($dep in @("libpng", "zlib")) {
             $license = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows-static/share/$dep/copyright"
-            if (Test-Path $license) { Copy-Item $license "dist/LICENSE-$dep.txt" }
+            if (Test-Path $license) { Copy-Item $license (Join-Path $package "LICENSE-$dep.txt") }
           }
-          $hash = (Get-FileHash dist/AvatarStudio.exe -Algorithm SHA256).Hash
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          if ($hash -ne $builtHash) { throw 'Package executable did not match the compiled binary.' }
           Write-Host "EXE SHA256: $hash"
           Write-Host "Source commit: $env:GITHUB_SHA"
-          "$hash  AvatarStudio.exe" | Set-Content -LiteralPath dist/SHA256.txt -Encoding ascii
+          "$hash  AvatarStudio.exe" | Set-Content -LiteralPath (Join-Path $package 'SHA256.txt') -Encoding ascii
           "AVATAR_EXE_HASH=$hash" >> $env:GITHUB_ENV
+          "AVATAR_PACKAGE_DIR=$package" >> $env:GITHUB_ENV
       - name: Security gate — Microsoft Defender (fail closed)
         shell: pwsh
-        run: ./.github/scripts/Verify-Defender.ps1 -Directory dist -ExpectedExeHash $env:AVATAR_EXE_HASH
+        run: ./.github/scripts/Verify-Defender.ps1 -Directory $env:AVATAR_PACKAGE_DIR -ExpectedExeHash $env:AVATAR_EXE_HASH
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 (verified build revision)
         with:
           name: Avatar-Studio-Native-Windows-x64
-          path: dist/
+          path: ${{ env.AVATAR_PACKAGE_DIR }}/
           if-no-files-found: error

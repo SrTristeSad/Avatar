@@ -34,6 +34,8 @@ int main(){
     camera.panBy(100000,100000);CHECK(camera.artwork().x0<=900-24&&camera.artwork().y0<=600-24);
     camera.zoomAt(450,300,100);CHECK(camera.zoom()==8);
     camera.reset();CHECK(camera.artwork()==initial);
+    camera.zoomAt(450,300,.1);CHECK(camera.zoom()==.5&&camera.artwork().width()==282);
+    camera.reset();
     Image margin(100,100);
     for(int y=25;y<75;++y)for(int x=35;x<65;++x)margin.at(x,y)={255,0,0,255};
     margin.at(50,50)={0,255,0,0};
@@ -296,7 +298,10 @@ int main(){
     CHECK(e.eyeStyle(EyeSide::Left)==15&&e.eyeStyle(EyeSide::Right)==38&&e.engine().state().eyes.heterochromia);
     e.setHeterochromia(false);CHECK(!e.engine().state().eyes.heterochromia&&e.eyeStyle(EyeSide::Right)==38);
     e.setHeterochromia(true);CHECK(e.eyeColor(EyeSide::Right)==(Pixel{23,150,90,255}));
-    e.setEyePupil(.65f);e.setEyeShine(.2f);
+    e.engine().setRawPreview(true);e.setEyePupil(.65f);CHECK(!e.engine().state().rawPreview);
+    e.engine().setRawPreview(true);e.setEyeShine(.2f);CHECK(!e.engine().state().rawPreview);
+    CHECK(suggestedEyeColor(30)==Pixel(201,39,60,255)&&!suggestedEyeColor(29));
+    CHECK(e.eyeThumbnail(EyeSide::Right,30).pixels()==irisPreview(*suggestedEyeColor(30),30,.65f,.2f,64).pixels());
     auto iris=e.eyeThumbnail(EyeSide::Right,38);
     CHECK(iris.width()==64&&iris.at(0,0).a==0&&iris.at(32,32).a==255);
     CHECK(e.eyeThumbnail(EyeSide::Left,15).pixels()!=iris.pixels());

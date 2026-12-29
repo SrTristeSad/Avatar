@@ -30,6 +30,7 @@ inline constexpr int paletteFieldCount=26;
 Pixel paletteColor(const Palette& palette,PaletteField field);
 Pixel parseHexColor(std::string_view text);
 const std::array<int,38>& eyeStyleIds() noexcept;
+std::optional<Pixel> suggestedEyeColor(int style) noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
 enum class PaintTool { Freehand, Line, Rectangle, Ellipse, Stamp, Eyedropper, Fill, SelectRectangle, MagicWand, Lasso, TransformMove, Surface };

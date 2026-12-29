@@ -44,7 +44,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap,SurfaceEdit,SurfaceApply,SurfaceCancel,SurfaceInstruction,MaterialPresetBox,MaterialName,MaterialSave,MaterialRemove,MaterialPreviewBox,MaterialPrecise,MaterialLength,MaterialAngle,MaterialSet,MaterialImport,MaterialExport,MaterialEdit,MaterialApply,MaterialCancel,MaterialInfo,
     TabColors,PaletteFieldBox,PaletteHex,PaletteSet,PalettePicker,PaletteSwatches,BrowLink,BrowFront,
     ResetAvatar,ResetAllEffects,LightPresetBox,ClearTextures,ClearLayer,LayerTint,LayerTintRemove,
-    RestoreExport,OpenExportFolder,ChooseExportFolder,BrushHex,BrushHexSet,EyeLine};
+    RestoreExport,OpenExportFolder,ChooseExportFolder,BrushHex,BrushHexSet,EyeLine,EyeSuggested,LayerTintHex,LayerTintHexSet,LayerTintSwatches};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -150,7 +150,8 @@ struct App{
     int refineRadius{4},featherRadius{4};
     int frameSize{},tab{},previewSize{500},paintPanel{};bool pending{},closing{},adaptivePreview{true};
     std::optional<Image> brushPreviewImage,surfacePreviewImage;
-    CanvasViewport view;
+    CanvasViewport view;std::array<CanvasViewport,2> modeViews;
+    std::optional<POINT> brushCursor;
     bool panning{},panWithLeft{};int panX{},panY{};UINT32 activePen{};
     int galleryPage{};std::array<std::optional<Image>,6> thumbs;
     int irisPage{},effectGroup{};
@@ -202,6 +203,7 @@ struct App{
         if(!dir.empty()&&std::filesystem::is_directory(dir,ec))exportFolder=dir;
         lastExport=readPath(exportPrefsPath/"native-last-export.txt");
         if(lastExport.empty()&&!legacy.empty())lastExport=readPath(legacy/"last-export.txt");
+        if(!lastExport.empty()&&!std::filesystem::is_regular_file(lastExport,ec))lastExport.clear();
         if(lastExport.empty()&&!legacy.empty()&&std::filesystem::is_regular_file(legacy/"ultimo.txt",ec))lastExport=legacy/"ultimo.txt";
     }
     void saveExportPrefs(){
@@ -223,7 +225,13 @@ struct App{
         SendMessageW(control(PaletteSwatches),CB_RESETCONTENT,0,0);
         item(PaletteSwatches,field==PaletteField::Skin?L"Tons de pele (18)":L"Cores prontas");
         if(field==PaletteField::Skin){for(auto p:skinTones())item(PaletteSwatches,hex(p).c_str());}
-        else for(auto t:{L"#F2C6A8",L"#A66D4D",L"#654335",L"#EAC6D7",L"#BBA2D8",L"#609AB0",L"#FFFFFF",L"#222222"})item(PaletteSwatches,t);
+        else if(field==PaletteField::Iris||field==PaletteField::IrisRight){
+            for(auto t:{L"#7B4D38",L"#A96E39",L"#78B5C7",L"#68AA83",L"#9669CB",L"#CE445B",L"#C8C9D9",L"#283248"})item(PaletteSwatches,t);
+        }else if(field==PaletteField::Shadow){
+            for(auto t:{L"#B0A0C6",L"#9CAAC6",L"#BA959F",L"#C4AC91",L"#9B9BAC",L"#BDADC0"})item(PaletteSwatches,t);
+        }else if(field==PaletteField::Line){
+            for(auto t:{L"#16141C",L"#352333",L"#70343F",L"#533F78",L"#26445C",L"#176A50",L"#E5C9AF",L"#FFFFFF"})item(PaletteSwatches,t);
+        }else for(auto t:{L"#F2C6A8",L"#A66D4D",L"#654335",L"#EAC6D7",L"#BBA2D8",L"#609AB0",L"#FFFFFF",L"#222222"})item(PaletteSwatches,t);
         choose(PaletteSwatches,0);
     }
     void syncTextureLabels(){
@@ -235,7 +243,7 @@ struct App{
         else if(hair){for(auto t:{L"Fios desenhados",L"Mechas curvas",L"Brilho estilizado"})item(TextureStyle,t);}
         else if(!face){for(auto t:{L"Trama",L"Jeans",L"Malha",L"Cetim",L"Linho",L"Listras"})item(TextureStyle,t);}
     }
-    void enableEffects(){session->engine().setEffectsEnabled(true);session->engine().setRawPreview(false);}
+    void enableEffects(){session->engine().setEffectsEnabled(true);session->engine().setRawPreview(false);check(EffectsEnabled,true);check(Raw,false);}
     void buildMenu(){
         HMENU menu=CreateMenu(),file=CreatePopupMenu(),edit=CreatePopupMenu();
         if(!menu||!file||!edit)throw std::runtime_error("cannot create menus");
@@ -311,7 +319,7 @@ struct App{
         replacement->copyBrushPreferencesFrom(*session);replacement->copyMaterialLibraryFrom(*session);
         session=std::move(replacement);
         if(exportFolder==root)exportFolder=dir;
-        root=std::move(dir);project.clear();view.reset();scrollY=0;
+        root=std::move(dir);project.clear();resetViews();scrollY=0;
         refreshMaterialList();sync();layout();requestFrame();
         if(!exportPrefsPath.empty())try{writePath(exportPrefsPath/L"native-art-root.txt",root);}
         catch(const std::exception&){error(std::runtime_error("O acervo foi aberto, mas não foi possível memorizar a pasta."));}
@@ -421,6 +429,7 @@ struct App{
         slider(EyeShine,3,452,L"Brilho (ambos)",100);
         button(EyeReset,3,12,500,150,L"Restaurar íris");
         button(EyeLine,3,170,500,150,L"Recolorir contorno",BS_AUTOCHECKBOX);
+        button(EyeSuggested,3,12,538,308,L"Usar cor sugerida");
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
@@ -450,8 +459,12 @@ struct App{
         button(ClearLayer,22,170,320,150,L"Limpar pintura…");
         button(AdaptivePreview,22,12,362,308,L"Prévia leve durante o traço",BS_AUTOCHECKBOX);check(AdaptivePreview,true);
         button(LayerTint,22,12,397,150,L"Cor do canal…");button(LayerTintRemove,22,170,397,150,L"Cores dos traços");
-        button(SaveBrushPrefs,22,12,438,150,L"Salvar pincéis…");
-        button(LoadBrushPrefs,22,170,438,150,L"Carregar pincéis…");
+        editField(LayerTintHex,22,12,440,178,7);button(LayerTintHexSet,22,199,438,121,L"Aplicar HEX");
+        combo(LayerTintSwatches,22,12,473,308);item(LayerTintSwatches,L"Cores prontas do canal");
+        for(auto t:{L"#B997C6",L"#B88D91",L"#8F9DC0",L"#BA936F",L"#FFF1CC",L"#FFFFFF"})item(LayerTintSwatches,t);
+        choose(LayerTintSwatches,0);
+        button(SaveBrushPrefs,22,12,542,150,L"Salvar pincéis…");
+        button(LoadBrushPrefs,22,170,542,150,L"Carregar pincéis…");
         button(FillColor,23,12,171,308,L"Cor do preenchimento");
         slider(FillTolerance,23,212,L"Tolerância (0–255)",255);
         slider(FillOpacity,23,260,L"Opacidade do balde",100);
@@ -597,6 +610,15 @@ struct App{
         layoutPanel();InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
     }
     Rect viewport()const{return view.artwork();}
+    static std::size_t modeIndex(Mode m){return m==Mode::Portrait?0:1;}
+    void resetViews(){view.reset();for(auto& v:modeViews)v.reset();brushCursor.reset();}
+    void switchMode(Mode next){
+        auto previous=session->engine().mode();if(previous==next)return;
+        session->setMode(next);
+        modeViews[modeIndex(previous)]=view;view=modeViews[modeIndex(next)];
+        RECT r{};GetClientRect(canvas,&r);view.setArea(r.right,r.bottom);brushCursor.reset();
+        scrollY=0;
+    }
     void refreshGallery(){
         auto& e=session->engine();const auto& list=e.catalog().list(e.mode(),session->category());
         int count=static_cast<int>(list.size()),pages=std::max(1,(count+5)/6);
@@ -643,6 +665,7 @@ struct App{
         const auto& eyes=e.state().eyes;
         choose(EyeSideBox,eyeSide==EyeSide::Right?1:0);check(EyeHetero,eyes.heterochromia);
         setText(EyeColor,L"Cor da íris   "+hex(session->eyeColor(eyeSide)));
+        EnableWindow(control(EyeSuggested),suggestedEyeColor(session->eyeStyle(eyeSide)).has_value());
         slide(EyePupil,static_cast<int>(std::lround(eyes.pupil*100))-15);
         slide(EyeShine,static_cast<int>(std::lround(eyes.shine*100)));
         const auto& ids=eyeStyleIds();
@@ -891,8 +914,11 @@ struct App{
         slide(LayerOpacity,int(session->layerOpacity()*100));slide(LayerBlur,int(session->layerBlur()*100));
         choose(LayerBlend,static_cast<int>(session->layerBlend())-1);check(LayerVisible,visible);check(AdaptivePreview,adaptivePreview);
         auto tint=session->layerTint();bool manual=paint&&(session->channel()==Channel::Shadow||session->channel()==Channel::Light);
-        EnableWindow(control(LayerTint),manual);EnableWindow(control(LayerTintRemove),manual&&tint.has_value());
+        for(int id:{LayerTint,LayerTintHex,LayerTintHexSet,LayerTintSwatches})EnableWindow(control(id),manual);
+        EnableWindow(control(LayerTintRemove),manual&&tint.has_value());
         setText(LayerTint,tint?L"Cor "+hex(*tint):L"Cor do canal…");
+        setText(LayerTintHex,hex(tint.value_or(session->channel()==Channel::Shadow?Pixel{185,151,198,255}:Pixel{255,241,204,255})));
+        choose(LayerTintSwatches,0);
         syncHistory();refreshBrushPreview();
     }
     void importBrush(){
@@ -1043,6 +1069,32 @@ struct App{
         }
         RestoreDC(dc,saved);if(grid)DeleteObject(grid);if(axes)DeleteObject(axes);
     }
+    bool brushCursorVisible()const{
+        return brushCursor.has_value()&&tab==2&&!panning&&session->canPaint()&&session->layerVisible()&&
+               session->paintTool()==PaintTool::Freehand;
+    }
+    void updateBrushCursor(int x,int y){
+        if(tab!=2||session->paintTool()!=PaintTool::Freehand)return;
+        brushCursor=POINT{static_cast<LONG>(x),static_cast<LONG>(y)};
+        TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,canvas,0};TrackMouseEvent(&event);
+        InvalidateRect(canvas,nullptr,FALSE);
+    }
+    void clearBrushCursor(){if(brushCursor){brushCursor.reset();InvalidateRect(canvas,nullptr,FALSE);}}
+    void drawBrushCursor(HDC dc,Rect view){
+        if(!brushCursorVisible())return;
+        const auto p=*brushCursor;
+        if(p.x<view.x0||p.x>=view.x1||p.y<view.y0||p.y>=view.y1)return;
+        int radius=std::max(1,static_cast<int>(std::lround(session->brush().size*view.width()/session->engine().canvasSize()*.5)));
+        int saved=SaveDC(dc);if(!saved)return;
+        IntersectClipRect(dc,view.x0,view.y0,view.x1,view.y1);
+        SelectObject(dc,GetStockObject(NULL_BRUSH));
+        HPEN outer=CreatePen(PS_SOLID,1,RGB(20,20,25)),inner=CreatePen(PS_SOLID,1,RGB(245,245,245));
+        if(outer&&inner){
+            SelectObject(dc,outer);Ellipse(dc,p.x-radius-1,p.y-radius-1,p.x+radius+2,p.y+radius+2);
+            SelectObject(dc,inner);Ellipse(dc,p.x-radius,p.y-radius,p.x+radius+1,p.y+radius+1);
+        }
+        RestoreDC(dc,saved);if(outer)DeleteObject(outer);if(inner)DeleteObject(inner);
+    }
     void paintCanvas(){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(canvas,&ps);
         RECT client{};GetClientRect(canvas,&client);FillRect(dc,&client,bgBrush);
@@ -1101,9 +1153,13 @@ struct App{
                 RestoreDC(dc,saved);if(pen)DeleteObject(pen);if(brush)DeleteObject(brush);
             }else if(saved)RestoreDC(dc,saved);
         }
+        drawBrushCursor(dc,view);
         EndPaint(canvas,&ps);
     }
-    bool discard(){return !session->dirty()||MessageBoxW(window,L"Descartar alterações não salvas?",L"Avatar Studio",MB_YESNO|MB_ICONWARNING)==IDYES;}
+    bool confirm(const wchar_t* message,const wchar_t* caption){
+        return !useLocalPrefs||MessageBoxW(window,message,caption,MB_YESNO|MB_ICONWARNING)==IDYES;
+    }
+    bool discard(){return !session->dirty()||confirm(L"Descartar alterações não salvas?",L"Avatar Studio");}
     void saveProject(){
         auto path=project.empty()?dialogFile(window,true,L"Projeto Avatar (*.avatar)\0*.avatar\0\0",L"avatar"):project;
         if(!path.empty()){session->save(path);resetTransformSettings();syncSurface();project=path;requestFrame();}
@@ -1112,6 +1168,7 @@ struct App{
         if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
         auto& e=session->engine();
         if(notification==CBN_SELCHANGE){
+            if(id==PaintToolBox||id==ModeBox)clearBrushCursor();
             int n=selected(id);if(n<0)return;
             switch(id){
                 case PaletteFieldBox:syncPalette();return;
@@ -1123,7 +1180,7 @@ struct App{
                     }return;
                 case LightPresetBox:
                     if(n>0){e.applyLightPreset(static_cast<LightPreset>(n-1));session->markDirty();choose(LightPresetBox,0);sync();requestFrame();}return;
-                case ModeBox:session->setMode(n?Mode::WholeBody:Mode::Portrait);sync();break;
+                case ModeBox:switchMode(n?Mode::WholeBody:Mode::Portrait);sync();break;
                 case PaintCategoryBox:case EffectTargetBox:case CategoryBox:session->setCategory(static_cast<Category>(n+1));sync();break;
                 case AssetBox:session->select(n+(session->category()==Category::Body?1:0));sync();break;
                 case Quality:previewSize=n==0?500:n==1?1000:e.canvasSize();break;
@@ -1170,9 +1227,14 @@ struct App{
                 case TextureStyle:if(e.selected(session->category())){e.finish(session->category()).textureStyle=n;enableEffects();session->markDirty();}break;
                 case EffectGroup:effectGroup=n;layout();return;
                 case EyeShapeBox:session->selectEyeShape(n);sync();break;
-                case EyeSideBox:eyeSide=n?EyeSide::Right:EyeSide::Left;refreshEyes();return;
+                case EyeSideBox:eyeSide=n?EyeSide::Right:EyeSide::Left;if(n&&!e.eyes().heterochromia)session->setHeterochromia(true);refreshEyes();requestFrame();return;
                 case LineMode:e.effects().lineMode=n;enableEffects();session->markDirty();break;
                 case LayerBlend:if(session->canPaint()){session->setLayerBlend(static_cast<Blend>(n+1));enableEffects();}break;
+                case LayerTintSwatches:
+                    if(n>0&&session->canPaint()&&(session->channel()==Channel::Shadow||session->channel()==Channel::Light)){
+                        wchar_t buf[8]{};SendMessageW(control(id),CB_GETLBTEXT,n,reinterpret_cast<LPARAM>(buf));
+                        session->setLayerTint(parseHexColor(utf8(buf)));enableEffects();syncPaint();
+                    }break;
                 default:return;
             }
             requestFrame();return;
@@ -1245,8 +1307,9 @@ struct App{
                 auto index=static_cast<std::size_t>(irisPage*8+id-Iris0);
                 if(index<eyeStyleIds().size()){session->setEyeStyle(eyeSide,eyeStyleIds()[index]);sync();}break;
             }
-            case EyeHetero:session->setHeterochromia(checked(id));refreshEyes();break;
-            case EyeReset:session->resetEyes();sync();break;
+            case EyeHetero:session->setHeterochromia(checked(id));if(!checked(id))eyeSide=EyeSide::Left;refreshEyes();break;
+            case EyeReset:session->resetEyes();eyeSide=EyeSide::Left;sync();break;
+            case EyeSuggested:if(auto color=suggestedEyeColor(session->eyeStyle(eyeSide))){session->setEyeColor(eyeSide,*color);sync();}break;
             case EyeColor:{auto value=session->eyeColor(eyeSide);if(colorDialog(window,value)){session->setEyeColor(eyeSide,value);refreshEyes();}break;}
             case FreckleSeed:{auto& f=e.effects();f.seed=f.seed==std::numeric_limits<int>::max()?0:f.seed+1;if(!f.freckles)f.freckles=28;enableEffects();session->markDirty();sync();break;}
             case EyeLine:case LineEyes:e.effects().lineEyes=checked(id);if(e.effects().lineEyes&&e.effects().lineMode==0)e.effects().lineMode=1;enableEffects();session->markDirty();sync();break;
@@ -1280,7 +1343,7 @@ struct App{
                 if(!discard())return;auto path=dialogFile(window,false,L"Projetos Avatar (*.avatar;*.txt)\0*.avatar;*.txt\0\0",L"avatar");
                 if(path.empty())return;auto report=session->open(path);project=report.legacy?std::filesystem::path{}:path;
                 if(!report.warnings.empty())MessageBoxW(window,wide(report.warnings.front()).c_str(),L"Importação",MB_OK|MB_ICONINFORMATION);
-                sync();break;
+                resetViews();sync();break;
             }
             case Save:saveProject();return;
             case Export:{
@@ -1290,7 +1353,7 @@ struct App{
                 auto pair=session->exportPair(exportFolder,name);lastExport=pair.project;
                 std::wstring prefWarning;
                 try{saveExportPrefs();}catch(const std::exception&){prefWarning=L"\nNão foi possível memorizar o destino; os arquivos foram exportados.";}
-                resetTransformSettings();syncSurface();MessageBoxW(window,(L"PNG e projeto salvos em:\n"+pair.png.parent_path().wstring()+L"\n"+pair.png.filename().wstring()+prefWarning).c_str(),L"Exportação",MB_OK|MB_ICONINFORMATION);break;
+                resetTransformSettings();syncSurface();if(useLocalPrefs)MessageBoxW(window,(L"PNG e projeto salvos em:\n"+pair.png.parent_path().wstring()+L"\n"+pair.png.filename().wstring()+prefWarning).c_str(),L"Exportação",MB_OK|MB_ICONINFORMATION);break;
             }
             case ChooseExportFolder:{auto dir=chooseRoot(window,L"Selecione a pasta de exportação");if(!dir.empty()){exportFolder=dir;saveExportPrefs();}return;}
             case OpenExportFolder:
@@ -1299,13 +1362,13 @@ struct App{
                 if(lastExport.empty()||!std::filesystem::exists(lastExport)){MessageBoxW(window,L"Nenhuma exportação encontrada. Use Abrir para escolher um projeto.",L"Restaurar",MB_OK|MB_ICONINFORMATION);return;}
                 if(!discard())return;
                 auto report=session->open(lastExport);project=report.legacy?std::filesystem::path{}:lastExport;
-                view.reset();sync();break;
+                resetViews();sync();break;
             }
             case ResetAvatar:
-                if(MessageBoxW(window,L"Reiniciar este catálogo? As pinturas e ajustes atuais serão removidos.",L"Reiniciar",MB_YESNO|MB_ICONWARNING)!=IDYES)return;
+                if(!confirm(L"Reiniciar este catálogo? As pinturas e ajustes atuais serão removidos.",L"Reiniciar"))return;
                 session->resetAvatar();view.reset();sync();break;
             case ResetAllEffects:
-                if(MessageBoxW(window,L"Restaurar todos os efeitos e apagar as pinturas do catálogo atual?",L"Restaurar efeitos",MB_YESNO|MB_ICONWARNING)!=IDYES)return;
+                if(!confirm(L"Restaurar todos os efeitos e apagar as pinturas do catálogo atual?",L"Restaurar efeitos"))return;
                 session->resetEffects();sync();break;
             case ClearTextures:e.removeTextures();session->markDirty();sync();break;
             case PaletteSet:case PalettePicker:{
@@ -1316,14 +1379,18 @@ struct App{
             case BrowLink:e.palette().linkBrows=checked(id);session->markDirty();sync();break;
             case BrowFront:e.setBrowsInFront(checked(id));session->markDirty();sync();break;
             case ClearLayer:
-                if(session->canPaint()&&MessageBoxW(window,L"Apagar todos os traços e o histórico deste canal? Os PNGs originais serão preservados.",L"Limpar pintura",MB_YESNO|MB_ICONWARNING)==IDYES){session->clearLayerPainting();syncPaint();}break;
+                if(session->canPaint()&&confirm(L"Apagar todos os traços e o histórico deste canal? Os PNGs originais serão preservados.",L"Limpar pintura")){session->clearLayerPainting();syncPaint();}break;
             case LayerTint:{
                 auto p=session->layerTint().value_or(session->channel()==Channel::Shadow?Pixel{185,151,198,255}:Pixel{255,241,204,255});
                 if(colorDialog(window,p)){session->setLayerTint(p);enableEffects();syncPaint();}break;
             }
+            case LayerTintHexSet:
+                if(session->canPaint()&&(session->channel()==Channel::Shadow||session->channel()==Channel::Light)){
+                    session->setLayerTint(parseHexColor(utf8(getText(LayerTintHex))));enableEffects();syncPaint();
+                }break;
             case LayerTintRemove:session->setLayerTint(std::nullopt);syncPaint();break;
-            case TabColors:session->cancelStroke();resetTransformSettings();tab=4;layout();sync();break;
-            case TabParts:case TabEffects:case TabPaint:case TabEyes:session->cancelStroke();resetTransformSettings();tab=id-TabParts;layout();sync();break;
+            case TabColors:clearBrushCursor();session->cancelStroke();resetTransformSettings();tab=4;layout();sync();break;
+            case TabParts:case TabEffects:case TabPaint:case TabEyes:clearBrushCursor();session->cancelStroke();resetTransformSettings();tab=id-TabParts;layout();sync();break;
             case Background:e.setBackground(checked(id));session->markDirty();break;
             case Raw:e.setRawPreview(checked(id));session->markDirty();break;
             case EffectsEnabled:e.setEffectsEnabled(checked(id));e.setRawPreview(false);session->markDirty();sync();break;
@@ -1399,21 +1466,30 @@ struct App{
                 session->setDrawingAssist(a);InvalidateRect(canvas,nullptr,FALSE);return;
             }
             case Strength:f.strength=value;break;case Cel:f.cel=value;break;case Gloss:f.gloss=value;break;
-            case Cast:f.castStrength=value;break;case Angle:f.angle=static_cast<float>(n);break;
-            case Volume:f.volume=value;break;case Blush:f.blush=value;break;
-            case Elevation:f.elevation=static_cast<float>(n+15);break;
+            case Cast:f.castStrength=value;break;case Angle:f.angle=static_cast<float>(n);if(f.strength==0){f.strength=.65f;slide(Strength,65);}break;
+            case Volume:f.volume=value;if(f.strength==0){f.strength=.65f;slide(Strength,65);}break;case Blush:f.blush=value;break;
+            case Elevation:f.elevation=static_cast<float>(n+15);if(f.strength==0){f.strength=.65f;slide(Strength,65);}break;
             case Warmth:f.warmth=value-1;break;
-            case Spread:f.spread=(n+20)/1000.f;break;
+            case Spread:f.spread=(n+20)/1000.f;if(f.blush==0){f.blush=.65f;slide(Blush,65);}break;
             case Freckles:f.freckles=n;break;
-            case FreckleOpacity:f.freckleOpacity=value;break;
-            case FreckleSize:f.freckleSize=(n+25)/100.f;break;
-            case LineTolerance:f.lineTolerance=(n+2)/100.f;break;
-            case EyePupil:session->setEyePupil((n+15)/100.f);refreshIris();break;
-            case EyeShine:session->setEyeShine(value);refreshIris();break;
+            case FreckleOpacity:f.freckleOpacity=value;if(!f.freckles){f.freckles=28;slide(Freckles,28);}break;
+            case FreckleSize:f.freckleSize=(n+25)/100.f;if(!f.freckles){f.freckles=28;slide(Freckles,28);}break;
+            case LineTolerance:f.lineTolerance=(n+2)/100.f;if(!f.lineMode){f.lineMode=1;choose(LineMode,1);}break;
+            case EyePupil:session->setEyePupil((n+15)/100.f);check(Raw,false);refreshIris();break;
+            case EyeShine:session->setEyeShine(value);check(Raw,false);refreshIris();break;
             case TextureScale:if(e.selected(session->category()))e.finish(session->category()).textureScale=(n+70)/100.f;break;
             case FinishShadow:if(e.selected(session->category()))e.finish(session->category()).shadow=value;break;
             case FinishRim:if(e.selected(session->category()))e.finish(session->category()).rim=value;break;
-            case FinishLine:if(e.selected(session->category()))e.finish(session->category()).line=value;break;
+            case FinishLine:
+                if(e.selected(session->category())){
+                    e.finish(session->category()).line=value;
+                    if(value>.5f){
+                        if(!f.lineMode){f.lineMode=1;choose(LineMode,1);}
+                        if(session->category()==Category::Eyes){f.lineEyes=true;check(LineEyes,true);check(EyeLine,true);}
+                        if(session->category()==Category::Mouth){f.lineMouth=true;check(LineMouth,true);}
+                    }
+                    enableEffects();
+                }break;
             case TextureAmount:if(e.selected(session->category()))e.finish(session->category()).textureAmount=value;break;
             case TransformAngle:transformSettings.angle=static_cast<float>(n-180);syncTransform();requestFrame();return;
             case TransformScaleX:transformSettings.scaleX=(n+10)/100.f;syncTransform();requestFrame();return;
@@ -1422,7 +1498,7 @@ struct App{
             case RefineRadius:refineRadius=n+1;setText(RefineRadiusInfo,L"Raio: "+std::to_wstring(refineRadius)+L" px");return;
             case SelectionTolerance:case FillTolerance:session->fillOptions().tolerance=n;slide(FillTolerance,n);slide(SelectionTolerance,n);return;
             case FillOpacity:session->fillOptions().opacity=value;return;
-            case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();return;
+            case BrushSize:session->brush().size=static_cast<float>(std::max(1,n));refreshBrushPreview();InvalidateRect(canvas,nullptr,FALSE);return;
             case BrushFlow:session->brush().flow=value;refreshBrushPreview();return;
             case BrushSoftness:session->brush().softness=value;refreshBrushPreview();return;
             case BrushRotation:session->brush().rotation=static_cast<float>(n);refreshBrushPreview();return;
@@ -1493,6 +1569,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                     float pressure=(entry.penMask&PEN_MASK_PRESSURE)?std::clamp(entry.pressure/1024.f,0.f,1.f):1.f;
                     return CanvasSample{static_cast<int>(p.x),static_cast<int>(p.y),pressure};
                 };
+                auto cursor=sample(pen);app->updateBrushCursor(cursor.x,cursor.y);
                 if(msg==WM_POINTERDOWN&&app->tab==2&&!app->activePen){
                     SetFocus(hwnd);auto p=sample(pen);
                     if(app->beginPaint(p.x,p.y,p.pressure)){app->activePen=id;app->inputFrame();}
@@ -1525,12 +1602,13 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_POINTERCAPTURECHANGED:
                 if(GET_POINTERID_WPARAM(wp)==app->activePen){app->activePen=0;app->cancelPaint();}
                 return 0;
+            case WM_POINTERLEAVE:case WM_MOUSELEAVE:app->clearBrushCursor();return 0;
             case WM_RBUTTONDOWN:case WM_MBUTTONDOWN:case WM_LBUTTONDOWN:{
                 if(app->activePen)return 0;
                 SetFocus(hwnd);
                 if(msg==WM_RBUTTONDOWN||msg==WM_MBUTTONDOWN||(GetKeyState(VK_SPACE)&0x8000)){
                     if(app->session->strokeActive())return 0;
-                    app->panning=true;app->panWithLeft=msg==WM_LBUTTONDOWN;
+                    app->panning=true;app->clearBrushCursor();app->panWithLeft=msg==WM_LBUTTONDOWN;
                     app->panX=GET_X_LPARAM(lp);app->panY=GET_Y_LPARAM(lp);SetCapture(hwnd);
                     return 0;
                 }
@@ -1540,6 +1618,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             case WM_MOUSEMOVE:
                 if(app->activePen)return 0;
+                if(!app->panning)app->updateBrushCursor(GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
                 if(app->panning){
                     int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
                     app->view.panBy(x-app->panX,y-app->panY);app->panX=x;app->panY=y;
@@ -1660,6 +1739,134 @@ void smokeControls(App& app){
     checkUi(app.session->engine().render().pixels()==before.pixels(),"project round trip failed");
 }
 
+// The original Lua commands are exercised via the Win32 event routes, not
+// just calls to the underlying paint/composition APIs.
+void smokeLegacyControls(App& app){
+    auto click=[&](int id){
+        auto control=app.control(id);
+        SendMessageW(control?GetParent(control):app.window,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(control));
+        checkUi(app.testError.empty(),app.testError.c_str());
+    };
+    auto combo=[&](int id,int n){
+        app.choose(id,n);SendMessageW(GetParent(app.control(id)),WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(id)));
+        checkUi(app.testError.empty(),app.testError.c_str());
+    };
+    auto slider=[&](int id,int n){
+        app.slide(id,n);SendMessageW(app.panelHost,WM_HSCROLL,MAKEWPARAM(TB_ENDTRACK,0),reinterpret_cast<LPARAM>(app.control(id)));
+        checkUi(app.testError.empty(),app.testError.c_str());
+    };
+    auto& e=app.session->engine();
+    // Fourteen categories, both catalogues, exclusion rules, per-mode view.
+    for(int mode=0;mode<2;++mode){
+        click(TabParts);combo(ModeBox,mode);
+        for(int cat=0;cat<14;++cat){
+            combo(CategoryBox,cat);combo(AssetBox,cat==0?0:1);
+            checkUi(e.selected(static_cast<Category>(cat+1))==1,"legacy category selector disconnected");
+        }
+        combo(CategoryBox,3);combo(AssetBox,1);
+        checkUi(!e.selected(Category::BackHair)&&!e.selected(Category::FrontHair),"complete hair exclusivity failed");
+        combo(CategoryBox,8);combo(AssetBox,1);
+        checkUi(!e.selected(Category::Upper)&&!e.selected(Category::Lower),"complete outfit exclusivity failed");
+        app.view.zoomAt(100,100,mode==0?.5:2.0);app.view.panBy(12,7);
+    }
+    combo(ModeBox,0);checkUi(app.view.zoom()==.5,"portrait zoom not restored");
+    combo(ModeBox,1);checkUi(app.view.zoom()==2,"whole-body zoom not restored");
+    combo(ModeBox,0);click(ResetView);checkUi(app.view.zoom()==1,"reset view disconnected");
+    // Every legacy colour key, the original palettes and brow switches.
+    click(TabColors);
+    for(int n=0;n<paletteFieldCount;++n){
+        combo(PaletteFieldBox,n);app.setText(PaletteHex,hex(Pixel{static_cast<std::uint8_t>(n+20),63,84,255}));click(PaletteSet);
+        checkUi(paletteColor(e.state().palette,static_cast<PaletteField>(n))==Pixel(static_cast<std::uint8_t>(n+20),63,84,255),"legacy palette field disconnected");
+    }
+    combo(PaletteFieldBox,static_cast<int>(PaletteField::Skin));combo(PaletteSwatches,18);
+    checkUi(e.state().palette.skin==skinTones()[17],"skin palette disconnected");
+    combo(PaletteFieldBox,static_cast<int>(PaletteField::Iris));combo(PaletteSwatches,1);
+    checkUi(e.state().palette.iris==Pixel(123,77,56,255),"iris palette disconnected");
+    combo(PaletteFieldBox,static_cast<int>(PaletteField::Shadow));combo(PaletteSwatches,2);
+    checkUi(e.state().palette.shadowColor==Pixel(156,170,198,255),"shadow palette disconnected");
+    combo(PaletteFieldBox,static_cast<int>(PaletteField::Line));combo(PaletteSwatches,1);
+    checkUi(e.state().palette.lineColor==Pixel(22,20,28,255),"line palette disconnected");
+    app.check(BrowLink,true);click(BrowLink);app.check(BrowFront,false);click(BrowFront);
+    checkUi(e.state().palette.linkBrows&&!e.state().browsInFront,"brow controls disconnected");
+    click(TabParts);auto before=e.state();click(RandomColor);
+    checkUi(e.state().selected==before.selected&&e.state().palette.skin==before.palette.skin,"palette randomizer changed pieces or skin");
+    click(Random);checkUi(e.selected(Category::Body)>0,"avatar randomizer disconnected");
+    // Eyes: shapes, independent target, exact suggested colour and reset.
+    click(TabEyes);combo(EyeShapeBox,1);combo(EyeSideBox,1);
+    checkUi(e.state().eyes.heterochromia,"right eye did not activate independent editing");
+    for(int i=0;i<3;++i)click(IrisNext);click(Iris5);
+    checkUi(e.state().eyes.rightStyle==30&&e.selected(Category::Eyes)==4,"iris selection or opening shape failed");
+    click(TabColors);combo(PaletteFieldBox,static_cast<int>(PaletteField::IrisRight));app.setText(PaletteHex,L"#123456");click(PaletteSet);
+    click(TabEyes);click(EyeSuggested);
+    checkUi(e.state().palette.irisRight==*suggestedEyeColor(30),"suggested eye colour disconnected");
+    click(TabParts);app.check(Raw,true);click(Raw);click(TabEyes);slider(EyePupil,40);
+    checkUi(!e.state().rawPreview&&std::abs(e.state().eyes.pupil-.55f)<.001f,"pupil adjustment failed");
+    slider(EyeShine,34);checkUi(std::abs(e.state().eyes.shine-.34f)<.001f,"eye shine disconnected");
+    click(EyeReset);checkUi(e.state().eyes==EyeSettings{}&&app.eyeSide==EyeSide::Left,"eye reset disconnected");
+    // Presets, automatic activation of light/rubor/freckle/contour.
+    click(TabEffects);combo(EffectGroup,0);combo(LightPresetBox,1);slider(Angle,220);
+    checkUi(e.state().effects.strength==.65f&&e.state().effects.angle==220,"light direction did not activate light");
+    combo(LightPresetBox,1);slider(Elevation,25);
+    checkUi(e.state().effects.strength==.65f&&e.state().effects.elevation==40,"cast distance disconnected");
+    combo(LightPresetBox,1);slider(Volume,60);
+    checkUi(e.state().effects.strength==.65f&&e.state().effects.volume==.60f,"volume did not activate light");
+    combo(LightPresetBox,2);checkUi(e.state().effects.castStrength==.40f,"soft preset disconnected");
+    combo(LightPresetBox,3);checkUi(e.state().effects.cel==.85f,"cartoon preset disconnected");
+    combo(LightPresetBox,4);checkUi(e.state().effects.angle==220&&e.state().effects.strength==1,"dramatic preset disconnected");
+    combo(EffectGroup,1);slider(Blush,0);slider(Spread,50);
+    checkUi(e.state().effects.blush==.65f&&std::abs(e.state().effects.spread-.07f)<.001f,"blush spread did not enable blush");
+    slider(Freckles,0);slider(FreckleOpacity,72);
+    checkUi(e.state().effects.freckles==28&&e.state().effects.freckleOpacity==.72f,"freckle opacity did not enable freckles");
+    slider(Freckles,0);slider(FreckleSize,100);
+    checkUi(e.state().effects.freckles==28,"freckle size did not enable freckles");
+    auto seed=e.state().effects.seed;click(FreckleSeed);checkUi(e.state().effects.seed==seed+1,"freckle seed disconnected");
+    combo(EffectGroup,3);combo(LineMode,0);slider(LineTolerance,15);
+    checkUi(e.state().effects.lineMode==1,"contour tolerance did not enable contour");
+    combo(EffectGroup,2);combo(EffectTargetBox,4);slider(FinishLine,0);slider(FinishLine,100);
+    checkUi(e.state().effects.lineEyes&&e.finish(Category::Eyes).line==1,"eye layer contour disconnected");
+    combo(EffectTargetBox,6);slider(FinishLine,100);checkUi(e.state().effects.lineMouth,"mouth layer contour disconnected");
+    click(TabParts);combo(CategoryBox,8);combo(AssetBox,1);
+    click(TabEffects);combo(EffectGroup,2);combo(EffectTargetBox,8);combo(TextureStyle,6);
+    slider(TextureAmount,64);slider(TextureScale,120);slider(FinishShadow,57);slider(FinishRim,31);
+    auto finish=e.finish(Category::Outfit);
+    checkUi(finish.textureStyle==6&&finish.textureAmount==.64f&&std::abs(finish.textureScale-1.9f)<.001f&&finish.shadow==.57f&&finish.rim==.31f,"piece finish controls disconnected");
+    click(ClearTextures);checkUi(e.finish(Category::Outfit).textureStyle==0,"legacy clear textures disconnected");
+    // Manual mask colour, both legacy channels, all six blend modes and actual mouse stroke.
+    click(TabPaint);combo(PaintCategoryBox,8);combo(PaintToolBox,0);combo(ChannelBox,2);combo(PaintPanel,2);
+    app.setText(LayerTintHex,L"#778899");click(LayerTintHexSet);
+    checkUi(app.session->layerTint()==Pixel(119,136,153,255),"channel HEX disconnected");
+    combo(LayerTintSwatches,3);checkUi(app.session->layerTint()==Pixel(143,157,192,255),"channel swatches disconnected");
+    slider(LayerOpacity,75);slider(LayerBlur,15);
+    checkUi(app.session->layerOpacity()==.75f&&app.session->layerBlur()==.15f,"legacy channel opacity/blur disconnected");
+    for(int n=0;n<6;++n){combo(LayerBlend,n);checkUi(static_cast<int>(app.session->layerBlend())==n+1,"legacy blend disconnected");}
+    combo(ChannelBox,3);combo(LayerTintSwatches,5);checkUi(app.session->layerTint()==Pixel(255,241,204,255),"light channel disconnected");
+    combo(ChannelBox,2);checkUi(app.session->layerTint()==Pixel(143,157,192,255),"independent channel colour lost");
+    combo(PaintPanel,0);slider(BrushSize,24);slider(BrushFlow,77);slider(BrushSoftness,45);
+    click(QuickEraser);checkUi(app.session->brush().erase,"eraser disconnected");click(QuickEraser);
+    auto rect=app.viewport();int x=(rect.x0+rect.x1)/2,y=(rect.y0+rect.y1)/2;
+    SendMessageW(app.canvas,WM_MOUSEMOVE,0,MAKELPARAM(x,y));checkUi(app.brushCursorVisible(),"brush cursor disconnected");
+    SendMessageW(app.canvas,WM_MOUSELEAVE,0,0);checkUi(!app.brushCursorVisible(),"brush cursor not cleared");
+    SendMessageW(app.canvas,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+    SendMessageW(app.canvas,WM_LBUTTONUP,0,MAKELPARAM(x,y));
+    checkUi(app.testError.empty()&&app.session->canUndo(),"legacy manual stroke failed");click(Undo);checkUi(app.session->canRedo(),"legacy undo failed");click(Redo);
+    click(TabParts);app.check(EffectsEnabled,false);click(EffectsEnabled);
+    checkUi(!e.state().effectsEnabled,"effects comparison disconnected");
+    app.check(EffectsEnabled,true);click(EffectsEnabled);
+    checkUi(e.state().effectsEnabled,"effects restore disconnected");
+    auto exportedFrame=e.render();
+    click(Export);checkUi(std::filesystem::is_regular_file(app.lastExport),"export command failed");
+    auto png=app.lastExport;png.replace_extension(".png");
+    checkUi(loadPng(png).pixels()==exportedFrame.pixels(),"export command pixels differ");
+    click(TabPaint);combo(PaintPanel,2);click(ClearLayer);
+    checkUi(!app.session->canUndo()&&!app.session->canRedo(),"clear manual painting disconnected");
+    click(ResetAllEffects);checkUi(e.state().effects==Effects{}&&!e.editedPiece(Category::Outfit),"reset effects disconnected");
+    app.project=app.root/"native-save.avatar";click(Save);checkUi(std::filesystem::is_regular_file(app.project),"save command failed");
+    click(RestoreExport);checkUi(e.render().pixels()==exportedFrame.pixels(),"restore last export command failed");
+    click(TabParts);combo(ModeBox,1);auto other=e.state();combo(ModeBox,0);click(ResetAvatar);
+    checkUi(e.state().palette==Palette{},"reset avatar disconnected");
+    combo(ModeBox,1);checkUi(e.state()==other,"reset changed other catalogue");
+}
+
 void smokeEmpty(App& app,const std::filesystem::path& fixture){
     app.render();
     checkUi(!app.session->engine().selected(Category::Body)&&!IsWindowEnabled(app.control(Export)),
@@ -1705,14 +1912,15 @@ void smokeEmpty(App& app,const std::filesystem::path& fixture){
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    int code=1;bool smoke=false,smokeFull=false,smokeEmptyMode=false;std::filesystem::path fixture;
+    int code=1;bool smoke=false,smokeFull=false,smokeEmptyMode=false,smokeLegacy=false;std::filesystem::path fixture;
     try{
         INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_BAR_CLASSES};InitCommonControlsEx(&cc);
         SetProcessDPIAware();
         int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
         smokeFull=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-full";
         smokeEmptyMode=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-empty";
-        smoke=smokeFull||smokeEmptyMode||(argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-test");
+        smokeLegacy=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-legacy";
+        smoke=smokeFull||smokeEmptyMode||smokeLegacy||(argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-test");
         std::filesystem::path root=argc>1?normalizedArtRoot(std::filesystem::path(argv[1])):defaultArtRoot();
         if(argv)LocalFree(argv);
         if(smoke){
@@ -1731,6 +1939,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(smokeEmptyMode&&mode==Mode::Portrait&&cat==Category::Body)
                     std::ofstream(dir/"002.png")<<"damaged PNG";
             }
+            if(smokeLegacy)for(auto mode:{Mode::Portrait,Mode::WholeBody})for(int n=2;n<=14;++n){
+                auto cat=static_cast<Category>(n);if(cat==Category::Outfit)continue;
+                auto dir=root/"assets"/modeDirectory(mode)/categoryDirectory(cat);std::filesystem::create_directories(dir);
+                Image image(size,size);image.at(12,12)={255,255,255,255};
+                for(int j=1;j<=(cat==Category::Eyes?5:1);++j)savePng(dir/("00"+std::to_string(j)+".png"),image);
+            }
         }
         App app(instance,root,!smoke,smoke&&!smokeFull?128:2000,argc<=1);
         WNDCLASSW main{};main.lpfnWndProc=MainProc;main.hInstance=instance;main.lpszClassName=windowClass;
@@ -1748,7 +1962,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                                   CW_USEDEFAULT,CW_USEDEFAULT,initialW,initialH,nullptr,nullptr,instance,&app);
         if(!hwnd)throw std::runtime_error("cannot create editor window");
         if(smoke){
-            try{if(smokeEmptyMode)smokeEmpty(app,fixture);else smokeControls(app);code=0;}catch(const std::exception& e){std::fprintf(stderr,"Win32 smoke: %s\n",e.what());code=1;}
+            try{if(smokeEmptyMode)smokeEmpty(app,fixture);else if(smokeLegacy)smokeLegacyControls(app);else smokeControls(app);code=0;}catch(const std::exception& e){std::fprintf(stderr,"Win32 smoke: %s\n",e.what());code=1;}
             DestroyWindow(hwnd);
             std::error_code ec;std::filesystem::remove_all(fixture,ec);
             if(SUCCEEDED(com))CoUninitialize();return code;
@@ -1761,7 +1975,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){
             HWND focus=GetFocus();
-            bool editFocus=focus==app.control(MaterialName)||focus==app.control(MaterialLength)||focus==app.control(MaterialAngle)||focus==app.control(PaletteHex)||focus==app.control(BrushHex);
+            bool editFocus=focus==app.control(MaterialName)||focus==app.control(MaterialLength)||focus==app.control(MaterialAngle)||focus==app.control(PaletteHex)||focus==app.control(BrushHex)||focus==app.control(LayerTintHex);
             bool textKey=editFocus&&msg.message==WM_KEYDOWN&&(msg.wParam==VK_DELETE||
                 ((GetKeyState(VK_CONTROL)&0x8000)&&(msg.wParam=='A'||msg.wParam=='Z'||msg.wParam=='Y'||msg.wParam=='C'||msg.wParam=='V'||msg.wParam=='X')));
             if(textKey||!shortcuts||!TranslateAcceleratorW(hwnd,shortcuts,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}

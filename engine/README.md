@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 28, 0.28.2)
+# Avatar Studio Native — núcleo C++ (etapa 28, 0.28.3)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -1046,3 +1046,9 @@ catálogo vazio e fluxo com PNGs sintéticos de 2000 × 2000.
 - Reabertura do acervo escolhido e preferências de caminho gravadas atomicamente.
 - Importação TXT exige o catálogo original; projetos nativos de catálogo único continuam aceitos após instalar o segundo.
 - Testes adicionais integrados ao CTest existente. Sem alterações no formato de projeto ou nas ferramentas de edição.
+
+### Auditoria de paridade 0.28.3
+
+- Recuperados ajustes que ativam automaticamente os efeitos do Lua, cores prontas específicas e cor sugerida da íris, HEX/paleta de cor uniforme dos canais sombra/luz, cursor de pincel e zoom mínimo de 50%, com enquadramento independente por modo.
+- O teste `avatar_win32_ui_legacy_parity` percorre comandos Win32 com os dois catálogos sintéticos de 14 categorias, todos os campos de cor e os fluxos de edição/edição manual/exportação/restauração.
+- Nenhuma ferramenta ou formato novo. As diferenças de interface e de renderização e a necessidade de aceitação do acervo privado no Windows 10 estão em AUDITORIA.md.

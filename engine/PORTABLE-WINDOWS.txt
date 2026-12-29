@@ -1,4 +1,4 @@
-AVATAR STUDIO NATIVE 0.28.2 — WINDOWS 10/11 x64
+AVATAR STUDIO NATIVE 0.28.3 — WINDOWS 10/11 x64
 
 1. Extraia todos os arquivos do ZIP em uma pasta.
 2. Execute AvatarStudio.exe. Não instale Lua, LÖVE, Qt, Python ou vcpkg.
@@ -9,6 +9,9 @@ AVATAR STUDIO NATIVE 0.28.2 — WINDOWS 10/11 x64
    Uma pasta ou PNG inválido não substitui o avatar em edição.
 4. Use Peças, Cores, Olhos, Efeitos e Pintura. Em janelas pequenas,
    a barra superior quebra em duas linhas e o painel lateral tem rolagem.
+   A roda do mouse controla o zoom (50% a 800%); os dois catálogos
+   mantêm enquadramentos independentes. Em Pintura > Camada, use o HEX
+   ou as cores prontas para mudar a cor uniforme de sombra/luz manual.
 5. Arquivo > Definir pasta de saída. Exportar grava o PNG de 2000 x 2000
    e o projeto .avatar, sem sobrescrever nomes já existentes.
 6. Arquivo > Restaurar última exportação recupera o projeto salvo.

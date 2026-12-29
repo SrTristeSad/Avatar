@@ -26,7 +26,7 @@ void CanvasViewport::zoomAt(int x,int y,double factor){
     if(!std::isfinite(factor)||factor<=0)throw std::invalid_argument("invalid zoom factor");
     auto old=artwork();
     double u=(x-old.x0)/static_cast<double>(old.width()),v=(y-old.y0)/static_cast<double>(old.height());
-    zoom_=std::clamp(zoom_*factor,1.0,8.0);
+    zoom_=std::clamp(zoom_*factor,.5,8.0);
     if(zoom_==1){panX_=panY_=0;return;}
     auto next=artwork();
     panX_+=x-u*next.width()-next.x0;
@@ -709,6 +709,12 @@ const std::array<int,38>& eyeStyleIds() noexcept{
     }();
     return ids;
 }
+std::optional<Pixel> suggestedEyeColor(int style) noexcept{
+    static constexpr std::array<std::uint32_t,9> suggested{0xC9273C,0xB8223F,0xD33F48,0xAB94D1,0xDFDEED,0x71C8EF,0xEDB142,0xD96A35,0xE9C766};
+    if(style<30||style>38)return {};
+    auto c=suggested[style-30];
+    return Pixel{static_cast<std::uint8_t>(c>>16),static_cast<std::uint8_t>(c>>8),static_cast<std::uint8_t>(c),255};
+}
 void EditorSession::selectEyeShape(int ordinal){
     cancelStroke();engine_.select(Category::Eyes,ordinal);markDirty();
 }
@@ -731,10 +737,8 @@ void EditorSession::setEyeStyle(EyeSide side,int style){
     if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}
     else{e.style=style;if(!e.heterochromia)e.rightStyle=style;}
     engine_.setRawPreview(false);
-    if(changedStyle&&style>=30){
-        static constexpr std::array<std::uint32_t,9> suggested{0xC9273C,0xB8223F,0xD33F48,0xAB94D1,0xDFDEED,0x71C8EF,0xEDB142,0xD96A35,0xE9C766};
-        auto c=suggested[style-30];auto value=Pixel{static_cast<std::uint8_t>(c>>16),static_cast<std::uint8_t>(c>>8),static_cast<std::uint8_t>(c),255};
-        if(side==EyeSide::Right)engine_.palette().irisRight=value;else engine_.palette().iris=value;
+    if(changedStyle)if(auto value=suggestedEyeColor(style)){
+        if(side==EyeSide::Right)engine_.palette().irisRight=*value;else engine_.palette().iris=*value;
     }
     markDirty();
 }
@@ -747,11 +751,11 @@ void EditorSession::setEyeColor(EyeSide side,Pixel value){
 void EditorSession::setHeterochromia(bool enabled){cancelStroke();engine_.eyes().heterochromia=enabled;markDirty();}
 void EditorSession::setEyePupil(float value){
     if(!std::isfinite(value)||value<.15f||value>.85f)throw std::invalid_argument("invalid pupil size");
-    cancelStroke();engine_.eyes().pupil=value;markDirty();
+    cancelStroke();engine_.eyes().pupil=value;engine_.setRawPreview(false);markDirty();
 }
 void EditorSession::setEyeShine(float value){
     if(!std::isfinite(value)||value<0||value>1)throw std::invalid_argument("invalid iris shine");
-    cancelStroke();engine_.eyes().shine=value;markDirty();
+    cancelStroke();engine_.eyes().shine=value;engine_.setRawPreview(false);markDirty();
 }
 void EditorSession::resetEyes(){
     cancelStroke();engine_.eyes()=EyeSettings{};engine_.effects().lineEyes=false;
@@ -761,7 +765,8 @@ void EditorSession::resetEyes(){
 Image EditorSession::eyeThumbnail(EyeSide side,int style,int size)const{
     if(size<16||size>192||style<0||style>38)throw std::invalid_argument("invalid iris thumbnail");
     const auto& e=engine_.state().eyes;
-    return irisPreview(eyeColor(side),style,e.pupil,e.shine,size);
+    auto color=style==eyeStyle(side)?eyeColor(side):suggestedEyeColor(style).value_or(eyeColor(side));
+    return irisPreview(color,style,e.pupil,e.shine,size);
 }
 void EditorSession::setLayerOpacity(float value){cancelStroke();layer().setOpacity(value);markDirty();}
 void EditorSession::save(const std::filesystem::path& path){endStroke();cancelSurfaceEdit();engine_.saveProject(path);dirty_=false;}

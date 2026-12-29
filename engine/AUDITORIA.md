@@ -97,3 +97,49 @@ aos painéis existentes; nenhuma foi removida ou ampliada nesta revisão.
   posteriormente, preferência UTF-8 com acentos, reinício e fallback.
 - Sem ferramentas novas, sem mudança do formato de projeto. A validação com
   o acervo privado e uma instalação física de Windows 10 continua necessária.
+
+## Última auditoria de paridade funcional 0.28.3
+
+Referência congelada: `main.lua` (blob `e0834ab9ede254bd2911132cc4bd72557a26a9e3`),
+`paint.lua`, `export.lua`, `outfit_palette.lua`, `skin_palette.lua`,
+README Lua 1.6, testes Lua e código nativo no commit `f1cdca48f8c25cd32416fbc5c1df1a7bda5f8173`.
+A revisão comparou as ações de `love.draw`, `drawEyes`, `drawEffects`,
+`drawPaint` e eventos do mouse/teclado com WM_COMMAND, WM_HSCROLL,
+CanvasProc, EditorSession, CharacterEngine e persistência.
+
+| Função original | Controle nativo | Validação |
+|---|---|---|
+| Catálogos, 14 categorias, seleção/nenhuma peça, exclusividade | Modo/Peças, categorias e galeria | UI + character_test |
+| 26 campos, 18 peles, presets de íris/sombra/linha, HEX e cor livre | Cores, seletores nativos, Cores prontas | UI + migration_test + revisão do diálogo |
+| Sorteio coordenado, pele independente, vínculo e ordem de sobrancelhas | Peças/Cores | UI + project_test |
+| Formatos, IDs 0–38, heterocromia, cor sugerida, pupila e brilho, reset | Olhos; HEX em Cores | UI + editor_test + effects_test |
+| Luz, quatro presets, sombra entre peças, direção, distância, largura, recorte, temperatura | Efeitos > Luz e sombra | UI + effects_test |
+| Rubor, dispersão, sardas, opacidade, tamanho e semente | Efeitos > Pele | UI + effects_test |
+| Contorno, tolerância, olhos/boca, acabamento por peça, texturas e remoção | Efeitos > Contornos / Textura e acabamento | UI + effects_test |
+| Original / com e sem efeitos, fundo | Peças / barra superior | UI + character_test |
+| Sombra/luz, pincel/borracha, tamanho, fluxo, suavidade, opacidade, desfoque, seis mesclas, HEX e cores prontas do canal, undo/redo/limpar | Pintura > Pincéis/Camada | UI + migration_test + paint/history tests |
+| Zoom até 50%, pan, enquadramento independente, cursor de pincel | Canvas / Enquadrar | UI + editor_test |
+| Reset avatar/efeitos/olhos, preservando catálogo não ativo | Avatar/Olhos | UI + migration_test |
+| Exportar PNG/projeto sem colisão, restaurar, abrir pasta e escolher destino | Arquivo / Exportar | UI para exportar e restaurar; project/migration tests; diálogos do SO revisados |
+| TXT original antigos, formatos e traços; projetos C++ | Abrir / Restaurar | project_test + migration_test |
+
+Correções desta etapa: os sliders que no Lua ativam o efeito correspondente
+(direção/distância/largura da luz, rubor, sardas e contorno) fazem o mesmo
+no Win32; ajustar pupila/brilho sai da visualização de arte bruta; o contorno
+por peça habilita o contorno global e as opções de face quando aplicável.
+Restauradas as cores originais específicas no seletor de presets, a ação
+Usar cor sugerida para íris, o HEX e as seis cores prontas de tintura de
+canal. A roda permite zoom de 50% a 800%; cada modo guarda zoom e pan; o
+cursor circular acompanha o pincel. Recuperado o fallback do último TXT
+interno quando o caminho de exportação anterior deixou de existir.
+
+O teste adicional `avatar_win32_ui_legacy_parity` monta as 14 categorias
+por modo, aciona as mensagens dos controles Win32 e verifica estados do
+motor e arquivos exportados. A interface não replica todos os atalhos
+e agrupamentos visuais antigos: por exemplo Ctrl+S salva o projeto e
+Exportar gera o par PNG/.avatar; a antiga escolha de caminho digitado é
+substituída pelo seletor do Windows. O novo formato conserva os dois
+catálogos; o pincel nativo pode usar cores por traço, e a tinta uniforme
+de máscara antiga é optativa. O comportamento gráfico exato do shader
+e pressão física não foram verificados com o acervo privado. A auditoria
+é de ações funcionais, não uma garantia de paridade visual pixel a pixel.

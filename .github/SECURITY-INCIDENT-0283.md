@@ -1,0 +1,41 @@
+# Acompanhamento da auditoria de segurança do Avatar Studio 0.28.3
+
+**Estado: incidente aberto, binários não liberados.** O alerta grave relatado
+no Windows 10 pelo usuário (`Trojan:Win32/Sabsik.FL.A!ml`) requer investigação;
+uma verificação sem alertas em outra máquina não equivale a uma classificação
+oficial de falso positivo. Não executar ou restaurar arquivos bloqueados.
+
+## Resultados verificáveis em 29/12/2026
+
+- [Compilação original](https://github.com/SrTristeSad/Avatar/actions/runs/52475758932).
+  SHA-256 do EXE: `d12bd2a821de1e505140a91eed3e3d5be93034ab54e799a479972d4cda9adaf9`.
+- [Auditoria inicial Windows](https://github.com/SrTristeSad/Avatar/actions/runs/52541381039):
+  hash confirmado; o Defender não concluiu a análise porque a atualização de
+  inteligência retornou falha RPC.
+- [Compilação das correções](https://github.com/SrTristeSad/Avatar/actions/runs/52541381082):
+  26/26 testes funcionais passaram. A etapa antivírus falhou ao atualizar
+  inteligência; nenhum novo pacote foi publicado.
+- [Auditoria independente](https://github.com/SrTristeSad/Avatar/actions/runs/52543684550):
+  o Defender no Windows Server 2022 (job 162567736622) confirmou o hash do
+  original, identificou ausência de assinatura Authenticode e completou a
+  inspeção com mecanismo `1.1.26110.12`, inteligência `1.469.20.0`, atualizada
+  em 29/12/2026. O log registrou nenhuma ameaça encontrada. O ClamAV
+  (job 162567737220) foi instalado, mas não concluiu a atualização da base
+  por erro ao ler a configuração temporária; não houve inspeção ClamAV.
+- O libpng 1.6.59 usado no build inclui a correção publicada em
+  https://github.com/pnggroup/libpng/security/advisories/GHSA-qvg3-h654-xq3j .
+  O zlib 1.4 usado no build inclui correções de segurança anunciadas em
+  https://github.com/madler/zlib/releases/tag/v1.4 .
+  A consulta não demonstra inexistência de outras vulnerabilidades.
+
+O workflow de auditoria inspeciona somente o artefato histórico exato, sem
+executar nem distribuir o programa. O fluxo de distribuição permanece
+bloqueado caso a validação antivírus obrigatória falhe. O código de
+produção e as funcionalidades não foram modificados nesta etapa.
+
+## Próximo passo
+
+Submeter, com consentimento do mantenedor, uma cópia exata do EXE original
+ao [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission)
+para investigação oficial da classificação. Não recuperar a cópia bloqueada
+no computador para fazer isso. A investigação continua pendente.

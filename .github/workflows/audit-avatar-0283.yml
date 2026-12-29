@@ -40,10 +40,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
       - name: Retrieve current ClamAV signatures
         run: |
-          mkdir -p "$RUNNER_TEMP/clamav-db"
-          printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\nTestDatabases yes\n' "$RUNNER_TEMP/clamav-db" > "$RUNNER_TEMP/clamav-freshclam.conf"
-          freshclam --config-file="$RUNNER_TEMP/clamav-freshclam.conf"
-          clamscan --database="$RUNNER_TEMP/clamav-db" --version
+          sudo install -d -o clamav -g clamav -m 0755 /var/lib/clamav-avatar-audit
+          sudo freshclam --config-file=/etc/clamav/freshclam.conf --datadir=/var/lib/clamav-avatar-audit --log=/var/log/clamav/freshclam-avatar-audit.log --stdout
+          clamscan --database=/var/lib/clamav-avatar-audit --version
       - name: Download original build without executing it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,4 +52,4 @@ jobs:
           echo "d12bd2a821de1e505140a91eed3e3d5be93034ab54e799a479972d4cda9adaf9  AvatarStudio.exe" | sha256sum --check
       - name: Scan original package, without executing any file
         run: |
-          clamscan --database="$RUNNER_TEMP/clamav-db" --recursive "$RUNNER_TEMP/original-0283"
+          clamscan --database=/var/lib/clamav-avatar-audit --recursive "$RUNNER_TEMP/original-0283"

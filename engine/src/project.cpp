@@ -35,9 +35,13 @@ template<class T> T number(std::string_view s){
     return v;
 }
 bool boolean(std::string_view s){int v=number<int>(s);if(v<0||v>1)throw std::runtime_error("invalid flag");return v!=0;}
-std::vector<std::string_view> split(std::string_view s,char delimiter){
+// Bound the allocation while parsing, not after collecting all tokens.
+std::vector<std::string_view> split(std::string_view s,char delimiter,std::size_t limit=22){
     std::vector<std::string_view> out;
-    while(true){auto p=s.find(delimiter);out.push_back(s.substr(0,p));if(p==s.npos)break;s.remove_prefix(p+1);}
+    while(true){
+        if(out.size()>=limit)throw std::runtime_error("too many project fields");
+        auto p=s.find(delimiter);out.push_back(s.substr(0,p));if(p==s.npos)break;s.remove_prefix(p+1);
+    }
     return out;
 }
 constexpr char hex[]="0123456789ABCDEF";
@@ -245,7 +249,7 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
     }
     if(s.starts_with("fill,")){
         if(legacy||version<4)throw std::runtime_error("unexpected fill operation");
-        auto parts=split(s,';');
+        auto parts=split(s,';',maxFillSpans+1);
         if(parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid fill span count");
         auto h=split(parts[0],',');if(h.size()!=4&&!(version>=9&&h.size()==5))throw std::runtime_error("invalid fill header");
         Stroke result;result.brush.color=pixel(h[1]);result.brush.flow=number<float>(h[2]);
@@ -262,7 +266,7 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
         }
         return result;
     }
-    auto parts=split(s,';');if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
+    auto parts=split(s,';',maxPoints+1);if(parts.size()<2||parts.size()>maxPoints+1)throw std::runtime_error("invalid stroke point count");
     auto head=split(parts[0],',');Stroke stroke;auto& b=stroke.brush;
     if(legacy){
         if(head.size()!=4)throw std::runtime_error("invalid legacy stroke");
@@ -607,7 +611,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         for(const auto& [key,v]:r){
             if(!key.starts_with("selection."))continue;
             if(version<5)throw std::runtime_error("unexpected selection in old format");
-            int id=number<int>(std::string_view(key).substr(10));auto parts=split(v,';');
+            int id=number<int>(std::string_view(key).substr(10));auto parts=split(v,';',maxFillSpans+1);
             if(id<=0||parts.size()<2||parts.size()>maxFillSpans+1)throw std::runtime_error("invalid embedded selection");
             auto dims=split(parts[0],',');
             if(dims.size()!=2||number<int>(dims[0])!=size_||number<int>(dims[1])!=size_)throw std::runtime_error("invalid selection canvas");
@@ -663,7 +667,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
         std::map<Key,PieceRecords> pieces;
         for(const auto& [key,v]:r){
             if(!key.starts_with("piece."))continue;
-            auto tokens=split(key,'.');if(tokens.size()<5)throw std::runtime_error("malformed piece key");
+            auto tokens=split(key,'.',8);if(tokens.size()<5)throw std::runtime_error("malformed piece key");
             auto m=modeFrom(number<int>(tokens[1]));auto c=categoryFrom(number<int>(tokens[2]));
             int id=ordinal(next.catalog_,m,c,tokens[3]);Key k{m,c,next.catalog_.at(m,c,id).filename};
             PieceRecords initial{m,c,id,defaultFinish(c),false,std::nullopt,{}};

@@ -140,6 +140,21 @@ int main(){
     }
     bool missing=false;try{restored.loadProject(broken);}catch(const std::runtime_error&){missing=true;}
     CHECK(missing&&restored.render().pixels()==second.pixels());
+    // Reject excessive fields using the existing format limits and retain the open project.
+    auto excessive=temp.path/"excessive-fields.avatar";
+    {
+        std::ifstream input(project);std::ofstream output(excessive);std::string line;bool replaced=false;
+        while(std::getline(input,line)){
+            if(!replaced&&line.starts_with("brushImage.")){
+                line=line.substr(0,line.find('=')+1)+std::string(100,',');
+                replaced=true;
+            }
+            output<<line<<'\n';
+        }
+        CHECK(replaced);
+    }
+    bool excessiveRejected=false;try{restored.loadProject(excessive);}catch(const std::runtime_error& e){excessiveRejected=std::string_view(e.what())=="too many project fields";}
+    CHECK(excessiveRejected&&restored.render().pixels()==second.pixels());
     // A native save references originals that may have been damaged since
     // saving. Validate unpainted selected images before replacing the session.
     auto damaged=temp.path/"assets"/modeDirectory(Mode::WholeBody)/categoryDirectory(Category::Body)/"001.png";

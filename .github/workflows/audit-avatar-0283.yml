@@ -1,0 +1,29 @@
+name: Security audit of reported Avatar 0.28.3 artifact
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-avatar-0283.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-artifact:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download original build without executing it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52475758932 --name Avatar-Studio-Native-Windows-x64 --dir original-0283 --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw 'Original artifact could not be retrieved.' }
+      - name: Scan exact reported binary
+        shell: pwsh
+        run: |
+          ./.github/scripts/Verify-Defender.ps1 -Directory original-0283 -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9

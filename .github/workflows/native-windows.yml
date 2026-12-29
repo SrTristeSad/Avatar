@@ -7,6 +7,7 @@ on:
       - 'CMakeLists.txt'
       - 'build-native.bat'
       - '.github/workflows/native-windows.yml'
+      - '.github/scripts/Verify-Defender.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +15,9 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (verified build revision)
+        with:
+          persist-credentials: false
       - name: Install PNG library
         shell: pwsh
         run: vcpkg install libpng:x64-windows-static
@@ -41,8 +44,13 @@ jobs:
             $license = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows-static/share/$dep/copyright"
             if (Test-Path $license) { Copy-Item $license "dist/LICENSE-$dep.txt" }
           }
-          Get-FileHash dist/AvatarStudio.exe -Algorithm SHA256
-      - uses: actions/upload-artifact@v4
+          $hash = (Get-FileHash dist/AvatarStudio.exe -Algorithm SHA256).Hash
+          Write-Host "EXE SHA256: $hash"
+          "AVATAR_EXE_HASH=$hash" >> $env:GITHUB_ENV
+      - name: Security gate — Microsoft Defender (fail closed)
+        shell: pwsh
+        run: ./.github/scripts/Verify-Defender.ps1 -Directory dist -ExpectedExeHash $env:AVATAR_EXE_HASH
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 (verified build revision)
         with:
           name: Avatar-Studio-Native-Windows-x64
           path: dist/

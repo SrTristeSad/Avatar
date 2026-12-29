@@ -140,6 +140,14 @@ std::filesystem::path defaultArtRoot(){
     }
     return std::filesystem::current_path();
 }
+// Never hand a file or shell namespace string to the directory-open command.
+std::filesystem::path checkedExportDirectory(const std::filesystem::path& path){
+    std::error_code ec;
+    auto dir=std::filesystem::canonical(path,ec);
+    if(ec||!std::filesystem::is_directory(dir,ec)||ec)
+        throw std::runtime_error("export directory does not exist");
+    return dir;
+}
 struct App{
     HINSTANCE instance{};HWND window{},canvas{},status{},panelHost{};HFONT font{};
     int scrollY{},scrollLimit{},scrollPage{},scrollContext{-1},wheelRemainder{};
@@ -1356,8 +1364,11 @@ struct App{
                 resetTransformSettings();syncSurface();if(useLocalPrefs)MessageBoxW(window,(L"PNG e projeto salvos em:\n"+pair.png.parent_path().wstring()+L"\n"+pair.png.filename().wstring()+prefWarning).c_str(),L"Exportação",MB_OK|MB_ICONINFORMATION);break;
             }
             case ChooseExportFolder:{auto dir=chooseRoot(window,L"Selecione a pasta de exportação");if(!dir.empty()){exportFolder=dir;saveExportPrefs();}return;}
-            case OpenExportFolder:
-                if(reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",exportFolder.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)throw std::runtime_error("cannot open export directory");return;
+            case OpenExportFolder:{
+                auto dir=checkedExportDirectory(exportFolder);
+                if(reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)throw std::runtime_error("cannot open export directory");
+                return;
+            }
             case RestoreExport:{
                 if(lastExport.empty()||!std::filesystem::exists(lastExport)){MessageBoxW(window,L"Nenhuma exportação encontrada. Use Abrir para escolher um projeto.",L"Restaurar",MB_OK|MB_ICONINFORMATION);return;}
                 if(!discard())return;
@@ -1901,6 +1912,12 @@ void smokeEmpty(App& app,const std::filesystem::path& fixture){
         checkUi(fallback.root==root&&fallback.session->engine().selected(Category::Body),"stale art root broke startup");
     }
     auto pref=fixture/"path.txt";
+    {std::ofstream f(pref);f<<"not a directory";}
+    checkUi(checkedExportDirectory(fixture)==std::filesystem::canonical(fixture),"valid export directory rejected");
+    bool fileRejected=false;try{checkedExportDirectory(pref);}catch(const std::runtime_error&){fileRejected=true;}
+    checkUi(fileRejected,"export folder command accepted a regular file");
+    bool absentRejected=false;try{checkedExportDirectory(fixture/"missing");}catch(const std::runtime_error&){absentRejected=true;}
+    checkUi(absentRejected,"export folder command accepted a missing path");
     {std::ofstream f(pref,std::ios::binary);f<<"C:\\Arte\r\n";}
     checkUi(App::readPath(pref)==std::filesystem::path(L"C:\\Arte"),"normal CRLF preference rejected");
     {std::ofstream f(pref,std::ios::binary);f.put(static_cast<char>(0xff));}

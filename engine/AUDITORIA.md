@@ -61,3 +61,17 @@ aos painéis existentes; nenhuma foi removida ou ampliada nesta revisão.
   não uma máquina Windows 10 física. Testes de aparência, interação humana
   e pressão de uma mesa com Windows Ink ainda requerem aceitação local.
 - As artes não são empacotadas e são indispensáveis para montar avatares.
+
+
+## Correções de uso 0.28.1
+
+- Painel lateral com rolagem nativa; barra superior em duas linhas para
+  janelas estreitas. Nenhuma ferramenta foi adicionada.
+- A abertura sem artes mantém o editor acessível, mas bloqueia exportação
+  e pintura sem peça. A troca de acervo pré-valida a composição inicial
+  e preserva a sessão atual ao detectar pasta inválida.
+- Preferências de caminho têm leitura limitada e validação UTF-8.
+- Testes adicionais no CI: janela reduzida e rolagem até Desfazer, controle
+  de tamanho do pincel por notificação Win32, abertura sem acervo,
+  troca de pasta, resolução de prévia e exportação reais de 2000 × 2000.
+  As artes são sintéticas; não substituem a auditoria visual no Windows 10.

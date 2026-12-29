@@ -25,9 +25,9 @@
 
 namespace {
 using namespace avatar;
-constexpr int panelWidth=332,toolbarHeight=52,statusHeight=30;
+constexpr int panelWidth=332,toolbarHeight=52,statusHeight=30,panelHeaderHeight=40;
 constexpr COLORREF background=RGB(29,32,36),panel=RGB(40,44,49),foreground=RGB(230,233,237);
-constexpr wchar_t windowClass[]=L"AvatarStudioNativeMain",canvasClass[]=L"AvatarStudioNativeCanvas";
+constexpr wchar_t windowClass[]=L"AvatarStudioNativeMain",canvasClass[]=L"AvatarStudioNativeCanvas",panelClass[]=L"AvatarStudioNativePanel";
 enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,TabPaint,TabEyes,
     CategoryBox,AssetBox,Color1,Color2,Color3,Random,RandomColor,Raw,EffectsEnabled,
     Strength,Cel,Gloss,Cast,Angle,Volume,Blush,TextureStyle,TextureAmount,
@@ -113,9 +113,36 @@ void drawImage(HDC dc,const Image& image,RECT dest,bool lightChecker=false){
     SetStretchBltMode(dc,COLORONCOLOR);
     StretchDIBits(dc,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,0,0,image.width(),image.height(),data.data(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
-struct Widget{HWND hwnd{};int id{},group{},x{},y{},w{},h{};};
+struct Widget{HWND hwnd{};int id{},group{},x{},y{},w{},h{},visibleH{};};
+std::filesystem::path normalizedArtRoot(std::filesystem::path dir){
+    dir=dir.lexically_normal();
+    if(dir.has_relative_path()&&dir.filename().empty())dir=dir.parent_path();
+    std::error_code ec;
+    if(std::filesystem::is_directory(dir/"assets",ec))return dir;
+    if(std::filesystem::is_directory(dir/modeDirectory(Mode::Portrait),ec)||
+       std::filesystem::is_directory(dir/modeDirectory(Mode::WholeBody),ec)){
+        // Accept selecting the assets directory itself, as well as its parent.
+        if(std::filesystem::equivalent(dir,dir.parent_path()/L"assets",ec))return dir.parent_path();
+    }
+    return dir;
+}
+std::filesystem::path defaultArtRoot(){
+    std::wstring module(32768,L'\0');
+    auto length=GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    if(length>0&&length<module.size()){
+        module.resize(length);
+        auto dir=std::filesystem::path(module).parent_path();
+        std::error_code ec;
+        if(std::filesystem::is_directory(dir/"assets",ec))return dir;
+        auto current=std::filesystem::current_path(ec);
+        if(!ec&&std::filesystem::is_directory(current/"assets",ec))return current;
+        return dir;
+    }
+    return std::filesystem::current_path();
+}
 struct App{
-    HINSTANCE instance{};HWND window{},canvas{},status{};HFONT font{};
+    HINSTANCE instance{};HWND window{},canvas{},status{},panelHost{};HFONT font{};
+    int scrollY{},scrollLimit{},scrollPage{},scrollContext{-1},wheelRemainder{};
     HBRUSH bgBrush{},panelBrush{};std::unique_ptr<EditorSession> session;
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
     SelectionTransform transformSettings{0,0,0,1,1,TransformSampling::Bilinear};
@@ -134,10 +161,21 @@ struct App{
     bool useLocalPrefs{true};
     std::string testError;
     static std::filesystem::path readPath(const std::filesystem::path& path){
-        std::ifstream in(path,std::ios::binary);std::string value;
-        if(!in||!std::getline(in,value)||value.size()>32768)return {};
+        std::ifstream in(path,std::ios::binary);if(!in)return {};
+        std::array<char,32770> buffer{};
+        in.getline(buffer.data(),static_cast<std::streamsize>(buffer.size()));
+        if(in.bad()||(in.fail()&&!in.eof()))return {};
+        auto count=static_cast<std::size_t>(in.gcount());
+        if(!in.eof()&&count) --count; // getline counts the delimiter.
+        std::string value(buffer.data(),count);
         if(!value.empty()&&value.back()=='\r')value.pop_back();
-        return std::filesystem::u8path(value);
+        if(value.starts_with("\xef\xbb\xbf"))value.erase(0,3);
+        if(value.empty()||value.size()>32768||value.find('\0')!=std::string::npos)return {};
+        int len=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0);
+        if(len<=0)return {};
+        std::wstring decoded(static_cast<std::size_t>(len),L'\0');
+        if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),decoded.data(),len)!=len)return {};
+        return std::filesystem::path(decoded);
     }
     static void writePath(const std::filesystem::path& path,const std::filesystem::path& value){
         if(path.empty())return;
@@ -230,6 +268,8 @@ struct App{
     }
     explicit App(HINSTANCE h,std::filesystem::path initial,bool localPrefs=true,int canvasSize=2000):instance(h),root(std::move(initial)),useLocalPrefs(localPrefs){
         session=std::make_unique<EditorSession>(root,canvasSize);
+        if(!session->engine().selected(Category::Body)&&!session->engine().catalog().list(Mode::WholeBody,Category::Body).empty())
+            session->engine().switchMode(Mode::WholeBody);
         wchar_t local[MAX_PATH]{};
         if(useLocalPrefs&&SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local))){
             brushPrefsPath=std::filesystem::path(local)/L"AvatarStudio"/L"brushes.avbrush";
@@ -239,18 +279,32 @@ struct App{
         bgBrush=CreateSolidBrush(background);panelBrush=CreateSolidBrush(panel);
         font=static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     }
+    void replaceArtRoot(std::filesystem::path dir){
+        dir=normalizedArtRoot(std::move(dir));
+        auto replacement=std::make_unique<EditorSession>(dir,session->engine().canvasSize());
+        auto& engine=replacement->engine();
+        if(!engine.selected(Category::Body)&&!engine.catalog().list(Mode::WholeBody,Category::Body).empty())engine.switchMode(Mode::WholeBody);
+        if(!engine.selected(Category::Body))throw std::runtime_error("Pasta sem artes do Avatar. Selecione a pasta que contém assets/Retrato ou assets/corpo_inteiro.");
+        // Validate the initial set of PNGs before replacing the open document.
+        (void)engine.renderPreview(std::min(500,engine.canvasSize()));
+        replacement->copyBrushPreferencesFrom(*session);replacement->copyMaterialLibraryFrom(*session);
+        session=std::move(replacement);
+        if(exportFolder==root)exportFolder=dir;
+        root=std::move(dir);project.clear();view.reset();scrollY=0;
+        refreshMaterialList();sync();layout();requestFrame();
+    }
     ~App(){DeleteObject(bgBrush);DeleteObject(panelBrush);}
     HWND control(int id)const{for(auto w:widgets)if(w.id==id)return w.hwnd;return nullptr;}
     HWND add(int id,int group,int x,int y,int w,int h,const wchar_t* cls,const wchar_t* text,DWORD style){
-        HWND child=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,w,h,window,
+        HWND child=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,w,h,group>=0?panelHost:window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr);
         if(!child)throw std::runtime_error("cannot create native control");
         SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
-        widgets.push_back({child,id,group,x,y,w,h});return child;
+        widgets.push_back({child,id,group,x,y,w,h,h});return child;
     }
     void button(int id,int group,int x,int y,int w,const wchar_t* name,DWORD style=BS_PUSHBUTTON){add(id,group,x,y,w,29,L"BUTTON",name,style|WS_TABSTOP);}
     void label(int group,int x,int y,int w,const wchar_t* text){add(0,group,x,y,w,19,L"STATIC",text,SS_LEFT);}
-    void combo(int id,int group,int x,int y,int w){add(id,group,x,y,w,300,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);}
+    void combo(int id,int group,int x,int y,int w){add(id,group,x,y,w,300,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);widgets.back().visibleH=29;}
     void item(int id,const wchar_t* text){SendMessageW(control(id),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));}
     void choose(int id,int n){SendMessageW(control(id),CB_SETCURSEL,n,0);}
     int selected(int id)const{return static_cast<int>(SendMessageW(control(id),CB_GETCURSEL,0,0));}
@@ -276,6 +330,8 @@ struct App{
         buildMenu();
         canvas=CreateWindowExW(0,canvasClass,L"",WS_CHILD|WS_VISIBLE,0,0,1,1,window,nullptr,instance,this);
         status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,1,1,window,nullptr,instance,nullptr);
+        panelHost=CreateWindowExW(0,panelClass,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN|WS_VSCROLL,0,0,1,1,window,nullptr,instance,this);
+        if(!canvas||!status||!panelHost)throw std::runtime_error("cannot create editor layout");
         SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         button(Root,-1,12,11,100,L"Artes…");button(Open,-1,118,11,90,L"Abrir…");
         button(Save,-1,214,11,90,L"Salvar…");button(Export,-1,310,11,98,L"Exportar…");
@@ -454,19 +510,68 @@ struct App{
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
-    void layout(){
-        RECT r{};GetClientRect(window,&r);int w=r.right,h=r.bottom;
-        int panelX=std::max(0,w-panelWidth);
-        MoveWindow(canvas,0,toolbarHeight,panelX,std::max(1,h-toolbarHeight-statusHeight),TRUE);
-        view.setArea(panelX,std::max(1,h-toolbarHeight-statusHeight));
-        MoveWindow(status,12,h-statusHeight+6,std::max(1,w-24),22,TRUE);
-        for(auto a:widgets){
-            int x=a.group==-1?a.x:panelX+a.x;
-            int y=a.group==-1?a.y:toolbarHeight+a.y;
-            MoveWindow(a.hwnd,x,y,a.w,a.h,TRUE);
-            ShowWindow(a.hwnd,a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)||(tab==2&&a.group==20+paintPanel)?SW_SHOW:SW_HIDE);
+    bool activeWidget(const Widget& a)const{
+        return a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)||(tab==2&&a.group==20+paintPanel);
+    }
+    void layoutPanel(){
+        if(!panelHost)return;
+        RECT r{};GetClientRect(panelHost,&r);
+        scrollPage=std::max(1,static_cast<int>(r.bottom));
+        int context=tab==1?10+effectGroup:tab==2?20+paintPanel:tab;
+        if(context!=scrollContext){scrollContext=context;scrollY=0;wheelRemainder=0;}
+        int extent=0;
+        for(const auto& a:widgets)if(a.group>=0&&activeWidget(a))
+            extent=std::max(extent,a.y-panelHeaderHeight+a.visibleH+8);
+        scrollLimit=std::max(0,extent-scrollPage);
+        scrollY=std::clamp(scrollY,0,scrollLimit);
+        SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS};
+        info.nMin=0;info.nMax=std::max(0,extent-1);info.nPage=static_cast<UINT>(scrollPage);info.nPos=scrollY;
+        SetScrollInfo(panelHost,SB_VERT,&info,TRUE);ShowScrollBar(panelHost,SB_VERT,scrollLimit>0);
+        for(const auto& a:widgets)if(a.group>=0){
+            bool active=activeWidget(a);
+            if(active)MoveWindow(a.hwnd,a.x,a.y-panelHeaderHeight-scrollY,a.w,a.h,TRUE);
+            ShowWindow(a.hwnd,active?SW_SHOW:SW_HIDE);
         }
-        InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
+        InvalidateRect(panelHost,nullptr,TRUE);
+    }
+    void scrollPanel(int next){scrollY=std::clamp(next,0,scrollLimit);layoutPanel();}
+    void panelWheel(int delta){
+        wheelRemainder+=delta;
+        int steps=wheelRemainder/WHEEL_DELTA;wheelRemainder%=WHEEL_DELTA;
+        if(steps)scrollPanel(scrollY-steps*72);
+    }
+    bool wheelOverPanel(LPARAM lp)const{
+        RECT r{};GetWindowRect(panelHost,&r);POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        return PtInRect(&r,p)!=FALSE;
+    }
+    void panelScroll(WPARAM wp){
+        int next=scrollY;
+        switch(LOWORD(wp)){
+            case SB_LINEUP:next-=28;break;case SB_LINEDOWN:next+=28;break;
+            case SB_PAGEUP:next-=scrollPage;break;case SB_PAGEDOWN:next+=scrollPage;break;
+            case SB_TOP:next=0;break;case SB_BOTTOM:next=scrollLimit;break;
+            case SB_THUMBTRACK:case SB_THUMBPOSITION:{SCROLLINFO info{sizeof(info),SIF_TRACKPOS};GetScrollInfo(panelHost,SB_VERT,&info);next=info.nTrackPos;break;}
+            default:return;
+        }
+        scrollPanel(next);
+    }
+    void layout(){
+        if(!panelHost)return;
+        RECT r{};GetClientRect(window,&r);int w=r.right,h=r.bottom;
+        const int bar=w<930?90:toolbarHeight;
+        const int panelSpace=panelWidth+GetSystemMetrics(SM_CXVSCROLL);
+        int panelX=std::max(1,w-panelSpace),body=std::max(1,h-bar-statusHeight);
+        MoveWindow(canvas,0,bar,panelX,body,TRUE);
+        view.setArea(panelX,body);
+        MoveWindow(panelHost,panelX,bar+panelHeaderHeight,std::max(1,w-panelX),std::max(1,body-panelHeaderHeight),TRUE);
+        MoveWindow(status,12,std::max(0,h-statusHeight+6),std::max(1,w-24),22,TRUE);
+        for(const auto& a:widgets)if(a.group<0){
+            int x=a.group==-1?a.x:panelX+a.x;
+            int y=a.group==-1?a.y:bar+a.y;
+            if(a.group==-1&&bar!=toolbarHeight&&a.x>=420){x-=408;y+=38;}
+            MoveWindow(a.hwnd,x,y,a.w,a.h,TRUE);ShowWindow(a.hwnd,SW_SHOW);
+        }
+        layoutPanel();InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
     }
     Rect viewport()const{return view.artwork();}
     void refreshGallery(){
@@ -589,6 +694,9 @@ struct App{
         choose(ModeBox,e.mode()==Mode::Portrait?0:1);choose(CategoryBox,static_cast<int>(session->category())-1);
         syncPalette();syncTextureLabels();
         check(Background,e.state().backgroundOn);check(Raw,e.state().rawPreview);check(EffectsEnabled,e.state().effectsEnabled);
+        bool hasBody=e.selected(Category::Body)>0;
+        EnableWindow(control(Export),hasBody);
+        if(auto menu=GetMenu(window))EnableMenuItem(menu,Export,MF_BYCOMMAND|(hasBody?MF_ENABLED:MF_GRAYED));
         refreshAssets();
         const auto& f=e.state().effects;
         slide(Strength,int(f.strength*100));slide(Cel,int(f.cel*100));slide(Gloss,int(f.gloss*100));slide(Cast,int(f.castStrength*100));
@@ -1143,8 +1251,7 @@ struct App{
             case LayerVisible:if(session->canPaint()){session->setLayerVisible(checked(id));syncPaint();}break;
             case Root:{
                 if(!discard())return;auto dir=chooseRoot(window);if(dir.empty())return;
-                auto replacement=std::make_unique<EditorSession>(dir);replacement->copyBrushPreferencesFrom(*session);replacement->copyMaterialLibraryFrom(*session);
-                session=std::move(replacement);refreshMaterialList();if(exportFolder==root)exportFolder=dir;root=dir;project.clear();view.reset();sync();break;
+                replaceArtRoot(std::move(dir));return;
             }
             case Open:{
                 if(!discard())return;auto path=dialogFile(window,false,L"Projetos Avatar (*.avatar;*.txt)\0*.avatar;*.txt\0\0",L"avatar");
@@ -1157,8 +1264,10 @@ struct App{
                 if(!std::filesystem::is_directory(exportFolder)){auto dir=chooseRoot(window,L"Selecione a pasta de exportação");if(dir.empty())return;exportFolder=dir;}
                 SYSTEMTIME now{};GetLocalTime(&now);char name[32]{};
                 std::snprintf(name,sizeof(name),"%04u%02u%02u_%02u%02u%02u",unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond));
-                auto pair=session->exportPair(exportFolder,name);lastExport=pair.project;saveExportPrefs();
-                resetTransformSettings();syncSurface();MessageBoxW(window,(L"PNG e projeto salvos em:\n"+pair.png.parent_path().wstring()+L"\n"+pair.png.filename().wstring()).c_str(),L"Exportação",MB_OK|MB_ICONINFORMATION);break;
+                auto pair=session->exportPair(exportFolder,name);lastExport=pair.project;
+                std::wstring prefWarning;
+                try{saveExportPrefs();}catch(const std::exception&){prefWarning=L"\nNão foi possível memorizar o destino; os arquivos foram exportados.";}
+                resetTransformSettings();syncSurface();MessageBoxW(window,(L"PNG e projeto salvos em:\n"+pair.png.parent_path().wstring()+L"\n"+pair.png.filename().wstring()+prefWarning).c_str(),L"Exportação",MB_OK|MB_ICONINFORMATION);break;
             }
             case ChooseExportFolder:{auto dir=chooseRoot(window,L"Selecione a pasta de exportação");if(!dir.empty()){exportFolder=dir;saveExportPrefs();}return;}
             case OpenExportFolder:
@@ -1309,6 +1418,24 @@ struct App{
     void error(const std::exception& e){if(!useLocalPrefs){testError=e.what();return;}MessageBoxW(window,wide(e.what()).c_str(),L"Avatar Studio",MB_OK|MB_ICONERROR);}
 };
 
+LRESULT CALLBACK PanelProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
+    auto* app=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if(!app)return DefWindowProcW(hwnd,msg,wp,lp);
+    try{
+        switch(msg){
+            case WM_COMMAND:case WM_HSCROLL:case WM_DRAWITEM:case WM_CTLCOLORSTATIC:
+                return SendMessageW(app->window,msg,wp,lp);
+            case WM_VSCROLL:app->panelScroll(wp);return 0;
+            case WM_MOUSEWHEEL:
+                if(app->wheelOverPanel(lp)){app->panelWheel(GET_WHEEL_DELTA_WPARAM(wp));return 0;}
+                return SendMessageW(app->window,msg,wp,lp);
+            case WM_ERASEBKGND:{RECT r{};GetClientRect(hwnd,&r);FillRect(reinterpret_cast<HDC>(wp),&r,app->panelBrush);return 1;}
+            default:break;
+        }
+    }catch(const std::exception& e){app->error(e);}
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
 LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* app=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));if(!app)return DefWindowProcW(hwnd,msg,wp,lp);
@@ -1317,6 +1444,7 @@ LRESULT CALLBACK CanvasProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_PAINT:app->paintCanvas();return 0;
             case WM_ERASEBKGND:return 1;
             case WM_MOUSEWHEEL:{
+                if(app->wheelOverPanel(lp)){app->panelWheel(GET_WHEEL_DELTA_WPARAM(wp));return 0;}
                 if(app->session->strokeActive()||app->panning)return 0;
                 POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(hwnd,&p);
                 app->view.zoomAt(p.x,p.y,std::pow(1.2,GET_WHEEL_DELTA_WPARAM(wp)/120.0));
@@ -1415,7 +1543,13 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         switch(msg){
             case WM_CREATE:app->window=hwnd;app->build();return 0;
             case WM_SIZE:if(app->canvas)app->layout();return 0;
-            case WM_GETMINMAXINFO:{auto* mm=reinterpret_cast<MINMAXINFO*>(lp);mm->ptMinTrackSize={940,690};return 0;}
+            case WM_GETMINMAXINFO:{auto* mm=reinterpret_cast<MINMAXINFO*>(lp);mm->ptMinTrackSize={660,440};return 0;}
+            case WM_MOUSEWHEEL:{
+                if(app->wheelOverPanel(lp)){app->panelWheel(GET_WHEEL_DELTA_WPARAM(wp));return 0;}
+                RECT r{};GetWindowRect(app->canvas,&r);POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+                if(PtInRect(&r,p))return SendMessageW(app->canvas,msg,wp,lp);
+                break;
+            }
             case WM_COMMAND:app->handleCommand(LOWORD(wp),lp==0&&HIWORD(wp)==1?BN_CLICKED:HIWORD(wp));return 0;
             case WM_DRAWITEM:if(lp&&app->drawGallery(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)))return TRUE;break;
             case WM_HSCROLL:if(lp)app->handleSlider(reinterpret_cast<HWND>(lp));return 0;
@@ -1439,10 +1573,11 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 }
 void checkUi(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 void smokeControls(App& app){
-    auto click=[&](int id){SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(app.control(id)));checkUi(app.testError.empty(),app.testError.c_str());};
-    auto combo=[&](int id,int index){app.choose(id,index);SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(id)));checkUi(app.testError.empty(),app.testError.c_str());};
+    auto click=[&](int id){SendMessageW(GetParent(app.control(id)),WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(app.control(id)));checkUi(app.testError.empty(),app.testError.c_str());};
+    auto combo=[&](int id,int index){app.choose(id,index);SendMessageW(GetParent(app.control(id)),WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(id)));checkUi(app.testError.empty(),app.testError.c_str());};
     checkUi(app.canvas&&app.control(TabColors)&&app.control(ClearLayer),"native controls not constructed");
-    app.render();checkUi(app.frameSize==128&&!app.pixels.empty(),"initial render failed");
+    int canvasSize=app.session->engine().canvasSize();
+    app.render();checkUi(app.frameSize==std::min(canvasSize,500)&&!app.pixels.empty(),"initial render failed");
     click(TabColors);checkUi(app.tab==4,"color tab disconnected");
     combo(PaletteFieldBox,static_cast<int>(PaletteField::Background));
     app.setText(PaletteHex,L"#112233");click(PaletteSet);
@@ -1455,6 +1590,21 @@ void smokeControls(App& app){
     click(TabPaint);combo(PaintCategoryBox,8);combo(ChannelBox,2);
     for(int i=0;i<11;++i){combo(PaintPanel,i);checkUi(app.paintPanel==i,"paint panel disconnected");}
     combo(PaintToolBox,0);combo(PaintPanel,0);
+    // Verify the original controls remain reachable below the fold, even in a small desktop window.
+    SetWindowPos(app.window,nullptr,0,0,800,540,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+    app.layout();
+    checkUi(app.scrollLimit>0,"small-window panel should scroll");
+    SendMessageW(app.panelHost,WM_VSCROLL,MAKEWPARAM(SB_BOTTOM,0),0);
+    checkUi(app.scrollY==app.scrollLimit,"scrollbar did not reach bottom");
+    RECT undo{},body{};GetWindowRect(app.control(Undo),&undo);GetClientRect(app.panelHost,&body);
+    MapWindowPoints(app.panelHost,nullptr,reinterpret_cast<POINT*>(&body),2);
+    checkUi(undo.top>=body.top&&undo.bottom<=body.bottom,"undo not reachable by scrolling");
+    SendMessageW(app.panelHost,WM_VSCROLL,MAKEWPARAM(SB_TOP,0),0);
+    checkUi(app.scrollY==0,"scrollbar did not reach top");
+    // Trackbars are children of the scroll panel; notifications must reach the same engine.
+    app.slide(BrushSize,30);
+    SendMessageW(app.panelHost,WM_HSCROLL,MAKEWPARAM(TB_ENDTRACK,0),reinterpret_cast<LPARAM>(app.control(BrushSize)));
+    checkUi(app.session->brush().size==30,"scroll panel slider disconnected");
     app.setText(BrushHex,L"#553311");click(BrushHexSet);
     checkUi(app.session->brush().color==Pixel(85,51,17,255),"brush HEX disconnected");
     const auto rect=app.viewport();int x=(rect.x0+rect.x1)/2,y=(rect.y0+rect.y1)/2;
@@ -1464,48 +1614,85 @@ void smokeControls(App& app){
     checkUi(app.testError.empty(),app.testError.c_str());
     checkUi(app.session->canUndo(),"mouse painting disconnected");
     click(Undo);checkUi(app.session->canRedo(),"undo disconnected");click(Redo);checkUi(app.session->canUndo(),"redo disconnected");
-    app.render();checkUi(app.frameSize==128,"render after painting failed");
+    app.render();checkUi(app.frameSize==std::min(canvasSize,500),"render after painting failed");
+    combo(Quality,2);app.render();
+    checkUi(app.frameSize==canvasSize&&app.pixels.size()==static_cast<std::size_t>(canvasSize)*canvasSize,"native-resolution preview failed");
     click(TabParts);combo(ModeBox,1);checkUi(app.session->engine().mode()==Mode::WholeBody,"mode switch disconnected");
     combo(ModeBox,0);
     auto result=app.session->exportPair(app.root,"smoke");
     checkUi(std::filesystem::exists(result.png)&&std::filesystem::exists(result.project),"export failed");
+    auto exported=loadPng(result.png);checkUi(exported.width()==canvasSize&&exported.height()==canvasSize,"export dimensions wrong");
     auto before=app.session->engine().render();app.session->open(result.project);
     checkUi(app.session->engine().render().pixels()==before.pixels(),"project round trip failed");
+}
+
+void smokeEmpty(App& app,const std::filesystem::path& fixture){
+    app.render();
+    checkUi(!app.session->engine().selected(Category::Body)&&!IsWindowEnabled(app.control(Export)),
+            "empty catalog must disable export");
+    SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(TabPaint,BN_CLICKED),reinterpret_cast<LPARAM>(app.control(TabPaint)));
+    checkUi(!app.session->canPaint()&&!IsWindowEnabled(app.control(BrushSize)),"empty catalog must disable painting");
+    app.replaceArtRoot(fixture/"art"/"assets");app.render();
+    checkUi(app.session->engine().selected(Category::Body)&&IsWindowEnabled(app.control(Export)),
+            "valid assets root did not enable export");
+    auto root=app.root;auto before=app.session->engine().state().palette;
+    bool rejected=false;try{app.replaceArtRoot(fixture/"empty");}catch(const std::runtime_error&){rejected=true;}
+    checkUi(rejected&&app.root==root&&app.session->engine().state().palette==before&&app.session->engine().selected(Category::Body),
+            "invalid asset folder discarded open document");
+    auto pref=fixture/"path.txt";
+    {std::ofstream f(pref,std::ios::binary);f<<"C:\\Arte\r\n";}
+    checkUi(App::readPath(pref)==std::filesystem::path(L"C:\\Arte"),"normal CRLF preference rejected");
+    {std::ofstream f(pref,std::ios::binary);f.put(static_cast<char>(0xff));}
+    checkUi(App::readPath(pref).empty(),"invalid UTF-8 preference was accepted");
+    {std::ofstream f(pref,std::ios::binary);f<<std::string(33000,'x');}
+    checkUi(App::readPath(pref).empty(),"oversized preference was accepted");
 }
 
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    int code=1;bool smoke=false;std::filesystem::path fixture;
+    int code=1;bool smoke=false,smokeFull=false,smokeEmptyMode=false;std::filesystem::path fixture;
     try{
         INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_BAR_CLASSES};InitCommonControlsEx(&cc);
         SetProcessDPIAware();
         int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-        smoke=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-test";
-        std::filesystem::path root=argc>1?std::filesystem::path(argv[1]):std::filesystem::current_path();
+        smokeFull=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-full";
+        smokeEmptyMode=argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-empty";
+        smoke=smokeFull||smokeEmptyMode||(argc>1&&std::wstring_view(argv[1])==L"--ui-smoke-test");
+        std::filesystem::path root=argc>1?normalizedArtRoot(std::filesystem::path(argv[1])):defaultArtRoot();
         if(argv)LocalFree(argv);
         if(smoke){
             fixture=std::filesystem::temp_directory_path()/(L"AvatarNativeSmoke-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
-            root=fixture;
+            root=smokeEmptyMode?fixture/"empty":fixture;
+            std::filesystem::create_directories(root);
+            auto art=smokeEmptyMode?fixture/"art":root;
+            int size=smokeFull?2000:128;
             for(auto mode:{Mode::Portrait,Mode::WholeBody})for(auto cat:{Category::Body,Category::Outfit}){
-                auto dir=root/"assets"/modeDirectory(mode)/categoryDirectory(cat);
+                auto dir=art/"assets"/modeDirectory(mode)/categoryDirectory(cat);
                 std::filesystem::create_directories(dir);
-                Image image(128,128);
-                for(int y=8;y<120;++y)for(int x=8;x<120;++x)image.at(x,y)=cat==Category::Body?Pixel{255,255,255,255}:Pixel{255,0,255,255};
+                Image image(size,size);
+                int edge=size/16;
+                for(int y=edge;y<size-edge;++y)for(int x=edge;x<size-edge;++x)image.at(x,y)=cat==Category::Body?Pixel{255,255,255,255}:Pixel{255,0,255,255};
                 savePng(dir/"001.png",image);
             }
         }
-        App app(instance,root,!smoke,smoke?128:2000);
+        App app(instance,root,!smoke,smoke&&!smokeFull?128:2000);
         WNDCLASSW main{};main.lpfnWndProc=MainProc;main.hInstance=instance;main.lpszClassName=windowClass;
         main.hCursor=LoadCursorW(nullptr,IDC_ARROW);main.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         WNDCLASSW canvas{};canvas.lpfnWndProc=CanvasProc;canvas.hInstance=instance;canvas.lpszClassName=canvasClass;
         canvas.hCursor=LoadCursorW(nullptr,IDC_CROSS);canvas.style=CS_HREDRAW|CS_VREDRAW;
-        if(!RegisterClassW(&main)||!RegisterClassW(&canvas))throw std::runtime_error("cannot register native windows");
+        WNDCLASSW sidebar{};sidebar.lpfnWndProc=PanelProc;sidebar.hInstance=instance;sidebar.lpszClassName=panelClass;sidebar.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        if(!RegisterClassW(&main)||!RegisterClassW(&canvas)||!RegisterClassW(&sidebar))throw std::runtime_error("cannot register native windows");
+        RECT work{};int initialW=1200,initialH=800;
+        if(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
+            initialW=std::min(initialW,std::max(660,static_cast<int>(work.right-work.left)));
+            initialH=std::min(initialH,std::max(440,static_cast<int>(work.bottom-work.top)));
+        }
         HWND hwnd=CreateWindowExW(0,windowClass,L"Avatar Studio Native",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
-                                  CW_USEDEFAULT,CW_USEDEFAULT,1200,800,nullptr,nullptr,instance,&app);
+                                  CW_USEDEFAULT,CW_USEDEFAULT,initialW,initialH,nullptr,nullptr,instance,&app);
         if(!hwnd)throw std::runtime_error("cannot create editor window");
         if(smoke){
-            try{smokeControls(app);code=0;}catch(const std::exception& e){std::fprintf(stderr,"Win32 smoke: %s\n",e.what());code=1;}
+            try{if(smokeEmptyMode)smokeEmpty(app,fixture);else smokeControls(app);code=0;}catch(const std::exception& e){std::fprintf(stderr,"Win32 smoke: %s\n",e.what());code=1;}
             DestroyWindow(hwnd);
             std::error_code ec;std::filesystem::remove_all(fixture,ec);
             if(SUCCEEDED(com))CoUninitialize();return code;

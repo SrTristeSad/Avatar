@@ -16,7 +16,7 @@ jobs:
   original-baseline:
     # Recheck the historical incident in a directory outside the hosted runner
     # checkout exclusions. The scanner itself must confirm the path is in scope.
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -34,9 +34,9 @@ jobs:
           ./.github/scripts/Verify-Defender.ps1 -Directory $original -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9
   windows:
     needs: original-baseline
-    # This hosted image previously completed the mandatory Defender scan successfully.
-    # Keep the application build options and release gate unchanged.
-    runs-on: windows-2022
+    # Try the currently supported newer hosted Windows image. The original
+    # verification, application build options and release gate remain mandatory.
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (verified build revision)
         with:

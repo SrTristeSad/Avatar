@@ -9,8 +9,8 @@ permissions:
   contents: read
   actions: read
 jobs:
-  original-artifact:
-    runs-on: windows-latest
+  original-defender:
+    runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -27,3 +27,30 @@ jobs:
         shell: pwsh
         run: |
           ./.github/scripts/Verify-Defender.ps1 -Directory original-0283 -ExpectedExeHash D12BD2A821DE1E505140A91EED3E3D5BE93034AB54E799A479972D4CDA9ADAF9
+
+  original-clamav:
+    # Independent, static malware scan of the exact historical artifact.
+    # Never execute the binary or publish a replacement based on this result.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install ClamAV from the signed Ubuntu package repository
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
+      - name: Retrieve current ClamAV signatures
+        run: |
+          mkdir -p "$RUNNER_TEMP/clamav-db"
+          printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\nTestDatabases yes\n' "$RUNNER_TEMP/clamav-db" > "$RUNNER_TEMP/clamav-freshclam.conf"
+          freshclam --config-file="$RUNNER_TEMP/clamav-freshclam.conf"
+          clamscan --database="$RUNNER_TEMP/clamav-db" --version
+      - name: Download original build without executing it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52475758932 --name Avatar-Studio-Native-Windows-x64 --dir "$RUNNER_TEMP/original-0283" --repo "$GITHUB_REPOSITORY"
+          cd "$RUNNER_TEMP/original-0283"
+          echo "d12bd2a821de1e505140a91eed3e3d5be93034ab54e799a479972d4cda9adaf9  AvatarStudio.exe" | sha256sum --check
+      - name: Scan original package, without executing any file
+        run: |
+          clamscan --database="$RUNNER_TEMP/clamav-db" --recursive "$RUNNER_TEMP/original-0283"

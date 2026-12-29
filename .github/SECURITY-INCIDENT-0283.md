@@ -60,3 +60,18 @@ Submeter, com consentimento do mantenedor, uma cópia exata do EXE original
 ao [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission)
 para investigação oficial da classificação. Não recuperar a cópia bloqueada
 no computador para fazer isso. A investigação continua pendente.
+
+## Resultado da verificação em pasta dedicada
+
+A [execução 52548592922](https://github.com/SrTristeSad/Avatar/actions/runs/52548592922)
+(job 162584664662) confirmou novamente o SHA-256 do EXE original e a ausência
+de assinatura Authenticode. Apesar de usar pasta dedicada no volume C:, o
+`MpCmdRun -CheckExclusion` retornou código 0 e informou explicitamente que
+a pasta `C:\AvatarSecurityAudit-52548592922-1-original` está excluída.
+O controle bloqueou a análise antes de autorizar a compilação seguinte.
+Nenhum resultado válido de detecção foi obtido nessa execução e nenhum
+pacote foi liberado. Não houve alteração das configurações de proteção.
+É necessário um ambiente Windows com inspeção comprovadamente ativa e
+aplicável aos arquivos, além da investigação oficial da classificação.
+Os testes de integração em Windows Server 2022 não substituem um teste
+interativo do aplicativo em Windows 10.

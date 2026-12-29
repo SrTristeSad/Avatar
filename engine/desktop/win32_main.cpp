@@ -1,5 +1,6 @@
 #include "avatar/editor.hpp"
 #include "avatar/png.hpp"
+#include "art_root.hpp"
 
 #include <windows.h>
 #include <windowsx.h>
@@ -25,14 +26,14 @@
 
 namespace {
 using namespace avatar;
-constexpr int panelWidth=332,toolbarHeight=52,statusHeight=30,panelHeaderHeight=40;
+constexpr int panelWidth=332,catalogWidth=318,gallerySize=12,toolbarHeight=52,statusHeight=30,panelHeaderHeight=40;
 constexpr COLORREF background=RGB(29,32,36),panel=RGB(40,44,49),foreground=RGB(230,233,237);
 constexpr wchar_t windowClass[]=L"AvatarStudioNativeMain",canvasClass[]=L"AvatarStudioNativeCanvas",panelClass[]=L"AvatarStudioNativePanel";
 enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,TabPaint,TabEyes,
     CategoryBox,AssetBox,Color1,Color2,Color3,Random,RandomColor,Raw,EffectsEnabled,
     Strength,Cel,Gloss,Cast,Angle,Volume,Blush,TextureStyle,TextureAmount,
     PaintTarget,ChannelBox,PresetBox,BrushColor,BrushSize,BrushFlow,LayerOpacity,Undo,Redo,Stamp,Quality,
-    ResetView,GalleryPrev,GalleryNext,GalleryPage,Gallery0,Gallery1,Gallery2,Gallery3,Gallery4,Gallery5,
+    ResetView,GalleryPrev,GalleryNext,GalleryPage,Gallery0,Gallery1,Gallery2,Gallery3,Gallery4,Gallery5,Gallery6,Gallery7,Gallery8,Gallery9,Gallery10,Gallery11,
     BrushSoftness,BrushRotation,LayerBlend,Pressure,
     EyeShapeBox,EyeSideBox,EyeHetero,EyeColor,EyePupil,EyeShine,EyeReset,
     Shape0,Shape1,Shape2,Shape3,Shape4,
@@ -44,7 +45,11 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap,SurfaceEdit,SurfaceApply,SurfaceCancel,SurfaceInstruction,MaterialPresetBox,MaterialName,MaterialSave,MaterialRemove,MaterialPreviewBox,MaterialPrecise,MaterialLength,MaterialAngle,MaterialSet,MaterialImport,MaterialExport,MaterialEdit,MaterialApply,MaterialCancel,MaterialInfo,
     TabColors,PaletteFieldBox,PaletteHex,PaletteSet,PalettePicker,PaletteSwatches,BrowLink,BrowFront,
     ResetAvatar,ResetAllEffects,LightPresetBox,ClearTextures,ClearLayer,LayerTint,LayerTintRemove,
-    RestoreExport,OpenExportFolder,ChooseExportFolder,BrushHex,BrushHexSet,EyeLine,EyeSuggested,LayerTintHex,LayerTintHexSet,LayerTintSwatches};
+    RestoreExport,OpenExportFolder,ChooseExportFolder,BrushHex,BrushHexSet,EyeLine,EyeSuggested,LayerTintHex,LayerTintHexSet,LayerTintSwatches,
+    CatalogList,CatalogTitle,PiecePrev,PieceNext,PieceNone,PieceHeading,PieceFinish,PiecePaint,PieceColors,PieceEyes,
+    ColorGroup0,ColorGroup1,ColorGroup2,ColorGroup3,ColorGroup4,
+    ColorCard0=1000,ColorCardLast=ColorCard0+paletteFieldCount-1,
+    Swatch0=1100,SwatchLast=Swatch0+17,EffectCard0=1200,EffectCardLast=EffectCard0+3,ColorHue,ColorSaturation,ColorValue,IrisGroup0=1250,IrisGroupLast=IrisGroup0+4};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -113,6 +118,23 @@ void drawImage(HDC dc,const Image& image,RECT dest,bool lightChecker=false){
     SetStretchBltMode(dc,COLORONCOLOR);
     StretchDIBits(dc,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,0,0,image.width(),image.height(),data.data(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
+struct Hsv{float hue{},saturation{},value{};};
+Hsv toHsv(Pixel p){
+    float r=p.r/255.f,g=p.g/255.f,b=p.b/255.f;
+    float hi=std::max({r,g,b}),lo=std::min({r,g,b}),d=hi-lo,h=0;
+    if(d>0){if(hi==r)h=std::fmod((g-b)/d,6.f);else if(hi==g)h=(b-r)/d+2;else h=(r-g)/d+4;}
+    return {h<0?(h+6)*60:h*60,hi>0?d/hi:0,hi};
+}
+Pixel fromHsv(Hsv h){
+    float c=h.value*h.saturation,x=c*(1-std::abs(std::fmod(h.hue/60.f,2.f)-1)),m=h.value-c;
+    float r=0,g=0,b=0;
+    switch(static_cast<int>(h.hue/60)%6){
+        case 0:r=c;g=x;break;case 1:r=x;g=c;break;case 2:g=c;b=x;break;
+        case 3:g=x;b=c;break;case 4:r=x;b=c;break;case 5:r=c;b=x;break;
+    }
+    auto byte=[m](float f){return static_cast<std::uint8_t>(std::clamp(std::lround((f+m)*255),0L,255L));};
+    return {byte(r),byte(g),byte(b),255};
+}
 struct Widget{HWND hwnd{};int id{},group{},x{},y{},w{},h{},visibleH{};};
 std::filesystem::path normalizedArtRoot(std::filesystem::path dir){
     dir=dir.lexically_normal();
@@ -133,9 +155,9 @@ std::filesystem::path defaultArtRoot(){
         module.resize(length);
         auto dir=std::filesystem::path(module).parent_path();
         std::error_code ec;
-        if(std::filesystem::is_directory(dir/"assets",ec))return dir;
+        if(auto found=discoverArtRoot(dir);!found.empty())return found;
         auto current=std::filesystem::current_path(ec);
-        if(!ec&&std::filesystem::is_directory(current/"assets",ec))return current;
+        if(!ec&&current!=dir&&hasArtRoot(current))return current;
         return dir;
     }
     return std::filesystem::current_path();
@@ -149,7 +171,7 @@ std::filesystem::path checkedExportDirectory(const std::filesystem::path& path){
     return dir;
 }
 struct App{
-    HINSTANCE instance{};HWND window{},canvas{},status{},panelHost{};HFONT font{};
+    HINSTANCE instance{};HWND window{},canvas{},status{},panelHost{},catalogHost{};HFONT font{};
     int scrollY{},scrollLimit{},scrollPage{},scrollContext{-1},wheelRemainder{};
     HBRUSH bgBrush{},panelBrush{};std::unique_ptr<EditorSession> session;
     std::vector<Widget> widgets;std::vector<std::uint32_t> pixels;
@@ -161,8 +183,9 @@ struct App{
     CanvasViewport view;std::array<CanvasViewport,2> modeViews;
     std::optional<POINT> brushCursor;
     bool panning{},panWithLeft{};int panX{},panY{};UINT32 activePen{};
-    int galleryPage{};std::array<std::optional<Image>,6> thumbs;
-    int irisPage{},effectGroup{};
+    int galleryPage{};std::array<std::optional<Image>,gallerySize> thumbs;
+    std::vector<Pixel> palettePresets;
+    int irisPage{},effectGroup{},irisGroup{};
     EyeSide eyeSide{EyeSide::Left};
     std::array<std::optional<Image>,5> shapeThumbs;
     std::array<std::optional<Image>,8> irisThumbs;
@@ -228,7 +251,12 @@ struct App{
     }
     void syncPalette(){
         const auto field=currentPaletteField();auto& state=session->engine().state();
-        setText(PaletteHex,hex(paletteColor(state.palette,field)));
+        const auto color=paletteColor(state.palette,field);
+        setText(PaletteHex,hex(color));
+        const auto hsv=toHsv(color);
+        slide(ColorHue,static_cast<int>(std::lround(hsv.hue)));
+        slide(ColorSaturation,static_cast<int>(std::lround(hsv.saturation*100)));
+        slide(ColorValue,static_cast<int>(std::lround(hsv.value*100)));
         check(BrowLink,state.palette.linkBrows);check(BrowFront,state.browsInFront);
         SendMessageW(control(PaletteSwatches),CB_RESETCONTENT,0,0);
         item(PaletteSwatches,field==PaletteField::Skin?L"Tons de pele (18)":L"Cores prontas");
@@ -241,6 +269,15 @@ struct App{
             for(auto t:{L"#16141C",L"#352333",L"#70343F",L"#533F78",L"#26445C",L"#176A50",L"#E5C9AF",L"#FFFFFF"})item(PaletteSwatches,t);
         }else for(auto t:{L"#F2C6A8",L"#A66D4D",L"#654335",L"#EAC6D7",L"#BBA2D8",L"#609AB0",L"#FFFFFF",L"#222222"})item(PaletteSwatches,t);
         choose(PaletteSwatches,0);
+        palettePresets.clear();
+        const int count=static_cast<int>(SendMessageW(control(PaletteSwatches),CB_GETCOUNT,0,0));
+        for(int i=1;i<count;++i){
+            wchar_t value[32]{};SendMessageW(control(PaletteSwatches),CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(value));
+            palettePresets.push_back(parseHexColor(utf8(value)));
+        }
+        for(int i=ColorCard0;i<=ColorCardLast;++i)InvalidateRect(control(i),nullptr,TRUE);
+        for(int i=Swatch0;i<=SwatchLast;++i)InvalidateRect(control(i),nullptr,TRUE);
+        if(tab==4&&panelHost)layoutPanel();
     }
     void syncTextureLabels(){
         auto c=session->category();bool face=c==Category::Eyes||c==Category::Brows||c==Category::Mouth||c==Category::Nose;
@@ -308,7 +345,7 @@ struct App{
             exportPrefsPath=std::filesystem::path(local)/L"AvatarStudio";
             brushPrefsPath=exportPrefsPath/L"brushes.avbrush";materialPrefsPath=exportPrefsPath/L"materials.avmaterial";
         }else if(!prefsOverride.empty())exportPrefsPath=std::move(prefsOverride);
-        if(restoreArtwork&&!exportPrefsPath.empty()){
+        if(restoreArtwork&&!hasArtRoot(root)&&!exportPrefsPath.empty()){
             auto saved=readPath(exportPrefsPath/L"native-art-root.txt");
             if(!saved.empty())try{
                 saved=normalizedArtRoot(std::move(saved));
@@ -335,13 +372,14 @@ struct App{
     ~App(){DeleteObject(bgBrush);DeleteObject(panelBrush);}
     HWND control(int id)const{for(auto w:widgets)if(w.id==id)return w.hwnd;return nullptr;}
     HWND add(int id,int group,int x,int y,int w,int h,const wchar_t* cls,const wchar_t* text,DWORD style){
-        HWND child=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,w,h,group>=0?panelHost:window,
+        HWND child=CreateWindowExW(0,cls,text,WS_CHILD|WS_VISIBLE|style,0,0,w,h,group>=0?panelHost:group==-3?catalogHost:window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance,nullptr);
         if(!child)throw std::runtime_error("cannot create native control");
         SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         widgets.push_back({child,id,group,x,y,w,h,h});return child;
     }
     void button(int id,int group,int x,int y,int w,const wchar_t* name,DWORD style=BS_PUSHBUTTON){add(id,group,x,y,w,29,L"BUTTON",name,style|WS_TABSTOP);}
+    void card(int id,int group,int x,int y,int w,int h,const wchar_t* text){add(id,group,x,y,w,h,L"BUTTON",text,BS_OWNERDRAW|WS_TABSTOP);}
     void label(int group,int x,int y,int w,const wchar_t* text){add(0,group,x,y,w,19,L"STATIC",text,SS_LEFT);}
     void combo(int id,int group,int x,int y,int w){add(id,group,x,y,w,300,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);widgets.back().visibleH=29;}
     void item(int id,const wchar_t* text){SendMessageW(control(id),CB_ADDSTRING,0,reinterpret_cast<LPARAM>(text));}
@@ -370,7 +408,8 @@ struct App{
         canvas=CreateWindowExW(0,canvasClass,L"",WS_CHILD|WS_VISIBLE,0,0,1,1,window,nullptr,instance,this);
         status=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFT,0,0,1,1,window,nullptr,instance,nullptr);
         panelHost=CreateWindowExW(0,panelClass,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN|WS_VSCROLL,0,0,1,1,window,nullptr,instance,this);
-        if(!canvas||!status||!panelHost)throw std::runtime_error("cannot create editor layout");
+        catalogHost=CreateWindowExW(0,panelClass,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,0,0,1,1,window,nullptr,instance,this);
+        if(!canvas||!status||!panelHost||!catalogHost)throw std::runtime_error("cannot create editor layout");
         SendMessageW(status,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         button(Root,-1,12,11,100,L"Artes…");button(Open,-1,118,11,90,L"Abrir…");
         button(Save,-1,214,11,90,L"Salvar…");button(Export,-1,310,11,98,L"Exportar…");
@@ -378,24 +417,45 @@ struct App{
         button(Background,-1,574,11,102,L"Fundo",BS_AUTOCHECKBOX);
         combo(Quality,-1,686,12,125);for(auto t:{L"Prévia 500",L"Prévia 1000",L"Resolução real"})item(Quality,t);choose(Quality,0);
         button(ResetView,-1,818,11,100,L"Enquadrar");
-        button(TabParts,-2,8,5,60,L"Peças");button(TabColors,-2,72,5,60,L"Cores");button(TabEyes,-2,136,5,60,L"Olhos");button(TabEffects,-2,200,5,60,L"Efeitos");button(TabPaint,-2,264,5,60,L"Pintura");
-        label(4,12,48,308,L"Cor do avatar");combo(PaletteFieldBox,4,12,69,308);
+        card(TabParts,-2,8,5,60,29,L"Peças");card(TabColors,-2,72,5,60,29,L"Cores");card(TabEyes,-2,136,5,60,29,L"Olhos");card(TabEffects,-2,200,5,60,29,L"Efeitos");card(TabPaint,-2,264,5,60,29,L"Pintura");
+        // The catalogue remains available independently of the inspector tab.
+        add(CatalogTitle,-3,8,8,300,22,L"STATIC",L"Categorias",SS_LEFT);
+        add(CatalogList,-3,8,34,302,230,L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_VSCROLL|WS_TABSTOP|WS_BORDER);
+        combo(CategoryBox,-4,0,0,308);for(auto t:categoryNames)item(CategoryBox,t);
+        combo(AssetBox,-3,8,270,302);
+        card(PiecePrev,-3,8,302,70,29,L"Anterior");card(PieceNone,-3,84,302,144,29,L"Sem peça");card(PieceNext,-3,234,302,76,29,L"Próxima");
+        for(int i=0;i<gallerySize;++i)card(Gallery0+i,-3,8+(i%4)*76,337+(i/4)*73,72,69,L"");
+        card(GalleryPrev,-3,8,560,70,29,L"Anterior");add(GalleryPage,-3,84,565,144,19,L"STATIC",L"",SS_CENTER);
+        card(GalleryNext,-3,234,560,76,29,L"Próxima");
+
+        add(PieceHeading,0,12,49,308,22,L"STATIC",L"Personalização da peça",SS_LEFT);
+        card(Color1,0,12,78,308,34,L"Cor principal");card(Color2,0,12,118,308,34,L"Cor secundária");card(Color3,0,12,158,308,34,L"Terceira cor");
+        card(PieceColors,0,12,205,308,34,L"Todas as cores e paletas");
+        card(PieceFinish,0,12,245,308,34,L"Textura, sombra e acabamento");
+        card(PiecePaint,0,12,285,308,34,L"Desenhar / pintar nesta peça");
+        card(PieceEyes,0,12,325,308,34,L"Personalizar olhos");
+        card(Random,0,12,379,150,32,L"Sortear avatar");card(RandomColor,0,170,379,150,32,L"Sortear cores");
+        button(Raw,0,12,420,308,L"Arte original",BS_AUTOCHECKBOX);
+        button(EffectsEnabled,0,12,455,308,L"Aplicar efeitos e pintura",BS_AUTOCHECKBOX);
+
+        combo(PaletteFieldBox,-4,0,0,308);
         for(auto name:paletteNames)item(PaletteFieldBox,name);choose(PaletteFieldBox,0);
-        editField(PaletteHex,4,12,110,178,7);button(PaletteSet,4,199,108,121,L"Aplicar HEX");
-        button(PalettePicker,4,12,146,308,L"Seletor de cores…");
-        combo(PaletteSwatches,4,12,189,308);
-        button(BrowLink,4,12,230,308,L"Sobrancelha acompanha cabelo",BS_AUTOCHECKBOX);
-        button(BrowFront,4,12,265,308,L"Sobrancelha sobre o cabelo",BS_AUTOCHECKBOX);
-        label(0,12,48,300,L"Categoria");combo(CategoryBox,0,12,69,308);for(auto t:categoryNames)item(CategoryBox,t);
-        label(0,12,106,300,L"Peça do catálogo");combo(AssetBox,0,12,127,308);
-        for(int i=0;i<6;++i)add(Gallery0+i,0,12+(i%3)*104,160+(i/3)*73,100,69,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
-        button(GalleryPrev,0,12,307,70,L"Anterior");add(GalleryPage,0,88,314,150,19,L"STATIC",L"",SS_CENTER);
-        button(GalleryNext,0,248,307,72,L"Próxima");
-        button(Color1,0,12,343,308,L"Cor principal");button(Color2,0,12,375,308,L"Cor secundária");button(Color3,0,12,407,308,L"Terceira cor");
-        button(Random,0,12,442,150,L"Sortear avatar");button(RandomColor,0,170,442,150,L"Sortear cores");
-        button(Raw,0,12,478,308,L"Arte original",BS_AUTOCHECKBOX);
-        button(EffectsEnabled,0,12,510,308,L"Aplicar efeitos e pintura",BS_AUTOCHECKBOX);
-        combo(EffectGroup,1,12,48,308);
+        constexpr const wchar_t* groups[]={L"Rosto",L"Cabelo",L"Roupa",L"Pés",L"Geral"};
+        for(int i=0;i<5;++i)card(ColorGroup0+i,4,12+i*62,48,60,30,groups[i]);
+        for(int i=0;i<paletteFieldCount;++i)card(ColorCard0+i,4,12,85,150,32,paletteNames[i]);
+        slider(ColorHue,4,264,L"Matiz (0–359°)",359);
+        slider(ColorSaturation,4,309,L"Saturação",100);
+        slider(ColorValue,4,354,L"Luminosidade (valor)",100);
+        add(0,4,12,406,308,19,L"STATIC",L"Paleta de cores",SS_LEFT);
+        for(int i=0;i<18;++i)card(Swatch0+i,4,12+(i%9)*34,429+(i/9)*33,30,29,L"");
+        editField(PaletteHex,4,12,505,178,7);card(PaletteSet,4,199,503,121,29,L"Aplicar HEX");
+        card(PalettePicker,4,12,538,308,34,L"Seletor de cores…");
+        combo(PaletteSwatches,-4,0,0,308);
+        button(BrowLink,4,12,584,308,L"Sobrancelha acompanha cabelo",BS_AUTOCHECKBOX);
+        button(BrowFront,4,12,619,308,L"Sobrancelha sobre o cabelo",BS_AUTOCHECKBOX);
+        combo(EffectGroup,-4,0,0,308);
+        constexpr const wchar_t* sections[]={L"Luz",L"Pele",L"Texturas",L"Contornos"};
+        for(int i=0;i<4;++i)card(EffectCard0+i,1,12+i*78,48,74,29,sections[i]);
         for(auto t:{L"Luz e sombra",L"Pele",L"Textura e acabamento",L"Contornos"})item(EffectGroup,t);
         choose(EffectGroup,0);
         slider(Strength,10,85,L"Sombra",100);slider(Cel,10,130,L"Sombra marcada",100);
@@ -430,19 +490,23 @@ struct App{
         combo(EyeSideBox,3,12,173,144);item(EyeSideBox,L"Olho esquerdo");item(EyeSideBox,L"Olho direito");
         button(EyeHetero,3,164,169,156,L"Heterocromia",BS_AUTOCHECKBOX);
         button(EyeColor,3,12,205,308,L"Cor da íris");
-        for(int i=0;i<8;++i)add(Iris0+i,3,12+(i%4)*78,241+(i/4)*65,74,61,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
-        button(IrisPrev,3,12,374,72,L"Anterior");add(IrisPage,3,88,381,150,19,L"STATIC",L"",SS_CENTER);
-        button(IrisNext,3,248,374,72,L"Próxima");
-        slider(EyePupil,3,407,L"Tamanho da pupila (ambos)",70);
-        slider(EyeShine,3,452,L"Brilho (ambos)",100);
-        button(EyeReset,3,12,500,150,L"Restaurar íris");
-        button(EyeLine,3,170,500,150,L"Recolorir contorno",BS_AUTOCHECKBOX);
-        button(EyeSuggested,3,12,538,308,L"Usar cor sugerida");
+        constexpr const wchar_t* irisGroups[]={L"Todas",L"Clássicas",L"Anime",L"Fantasia",L"Ninja"};
+        for(int i=0;i<5;++i)card(IrisGroup0+i,3,12+i*62,241,60,29,irisGroups[i]);
+        for(int i=0;i<8;++i)add(Iris0+i,3,12+(i%4)*78,277+(i/4)*65,74,61,L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP);
+        button(IrisPrev,3,12,410,72,L"Anterior");add(IrisPage,3,88,417,150,19,L"STATIC",L"",SS_CENTER);
+        button(IrisNext,3,248,410,72,L"Próxima");
+        slider(EyePupil,3,443,L"Tamanho da pupila (ambos)",70);
+        slider(EyeShine,3,488,L"Brilho (ambos)",100);
+        button(EyeReset,3,12,536,150,L"Restaurar íris");
+        button(EyeLine,3,170,536,150,L"Recolorir contorno",BS_AUTOCHECKBOX);
+        button(EyeSuggested,3,12,574,308,L"Usar cor sugerida");
         add(PaintTarget,2,12,48,308,19,L"STATIC",L"Peça para pintar",SS_LEFT);
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
-        combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção",L"Gradiente / padrão"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte",L"Guias / simetria",L"Gradiente / padrão",L"Materiais / precisão"})item(PaintPanel,t);choose(PaintPanel,0);
+        label(2,12,137,308,L"Ferramenta de pintura");
+        combo(PaintToolBox,2,12,157,308);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção",L"Gradiente / padrão"})item(PaintToolBox,t);
+        label(2,12,193,308,L"Ajustes da ferramenta / camada");
+        combo(PaintPanel,2,12,213,308);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte",L"Guias / simetria",L"Gradiente / padrão",L"Materiais / precisão"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -551,14 +615,39 @@ struct App{
         button(MaterialEdit,30,12,443,116,L"Editar última");button(MaterialApply,30,135,443,88,L"Aplicar");button(MaterialCancel,30,230,443,90,L"Cancelar");
         add(MaterialInfo,30,12,478,308,19,L"STATIC",L"Biblioteca pessoal e materiais prontos.",SS_LEFT);
         refreshMaterialList();
+        // A fully labelled tool selector replaces the two squeezed dropdowns.
+        for(auto& a:widgets)if(a.group>=20&&a.group<=30)a.y+=76;
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
+    static int paletteGroup(int field){
+        if(field==0||field==2||field==3||field==8||field==9)return 0;
+        if(field==1||field==7||field==12||field==13)return 1;
+        if((field>=4&&field<=6)||field==14||(field>=19&&field<=24))return 2;
+        if(field>=15&&field<=18)return 3;
+        return 4;
+    }
+    void layoutColors(){
+        const int group=paletteGroup(static_cast<int>(currentPaletteField()));
+        int slot=0;
+        for(auto& a:widgets)if(a.id>=ColorCard0&&a.id<=ColorCardLast&&paletteGroup(a.id-ColorCard0)==group){
+            a.x=12+(slot%2)*158;a.y=85+(slot/2)*34;++slot;
+        }
+        for(int id=ColorGroup0;id<=ColorGroup4;++id)InvalidateRect(control(id),nullptr,TRUE);
+    }
     bool activeWidget(const Widget& a)const{
+        if(a.id>=ColorCard0&&a.id<=ColorCardLast)return tab==4&&paletteGroup(a.id-ColorCard0)==paletteGroup(static_cast<int>(currentPaletteField()));
+        if(a.id>=Swatch0&&a.id<=SwatchLast)return tab==4&&static_cast<std::size_t>(a.id-Swatch0)<palettePresets.size();
         return a.group<0||a.group==tab||(tab==1&&a.group==10+effectGroup)||(tab==2&&a.group==20+paintPanel);
     }
     void layoutPanel(){
         if(!panelHost)return;
+        layoutColors();
+        if(tab==2){
+            int bottom=250;
+            for(const auto& a:widgets)if(a.group==20+paintPanel)bottom=std::max(bottom,a.y+a.visibleH+10);
+            for(auto& a:widgets)if(a.id==Undo||a.id==Redo)a.y=bottom;
+        }
         RECT r{};GetClientRect(panelHost,&r);
         scrollPage=std::max(1,static_cast<int>(r.bottom));
         int context=tab==1?10+effectGroup:tab==2?20+paintPanel:tab;
@@ -605,17 +694,47 @@ struct App{
         const int bar=w<930?90:toolbarHeight;
         const int panelSpace=panelWidth+GetSystemMetrics(SM_CXVSCROLL);
         int panelX=std::max(1,w-panelSpace),body=std::max(1,h-bar-statusHeight);
-        MoveWindow(canvas,0,bar,panelX,body,TRUE);
-        view.setArea(panelX,body);
+        // At reduced widths the catalogue is visible on the Pieces tab, while
+        // other tabs give the artwork more space.
+        const int left=(w>=1000||tab==0)?std::min(catalogWidth,std::max(145,panelX-180)):0;
+        ShowWindow(catalogHost,left?SW_SHOW:SW_HIDE);
+        if(left){
+            MoveWindow(catalogHost,0,bar,left,body,TRUE);
+            const int listH=std::clamp(body-310,40,260),base=34+listH+6;
+            const int cellW=std::max(24,(left-16)/4),rowH=std::max(30,std::min(86,(body-base-100)/3));
+            for(const auto& a:widgets)if(a.group==-3){
+                int x=a.x,y=a.y,ww=a.w,hh=a.h;
+                if(a.id==CatalogList){ww=left-16;hh=listH;}
+                else if(a.id==AssetBox){y=base;ww=left-16;}
+                else if(a.id==PiecePrev||a.id==PieceNone||a.id==PieceNext){
+                    int unit=(left-16)/4; y=base+33;
+                    x=8+(a.id==PiecePrev?0:a.id==PieceNone?unit:3*unit);
+                    ww=(a.id==PieceNone?2*unit:unit)-4;
+                }else if(a.id>=Gallery0&&a.id<=Gallery11){
+                    int index=a.id-Gallery0;x=8+(index%4)*cellW;y=base+68+(index/4)*rowH;ww=cellW-4;hh=rowH-4;
+                }else if(a.id==GalleryPrev||a.id==GalleryPage||a.id==GalleryNext){
+                    int unit=(left-16)/4;y=base+68+3*rowH;
+                    x=8+(a.id==GalleryPrev?0:a.id==GalleryPage?unit:3*unit);
+                    ww=(a.id==GalleryPage?2*unit:unit)-4;
+                }else ww=left-16;
+                MoveWindow(a.hwnd,x,y,ww,hh,TRUE);ShowWindow(a.hwnd,SW_SHOW);
+            }
+        }
+        MoveWindow(canvas,left,bar,std::max(1,panelX-left),body,TRUE);
+        view.setArea(std::max(1,panelX-left),body);
         MoveWindow(panelHost,panelX,bar+panelHeaderHeight,std::max(1,w-panelX),std::max(1,body-panelHeaderHeight),TRUE);
         MoveWindow(status,12,std::max(0,h-statusHeight+6),std::max(1,w-24),22,TRUE);
-        for(const auto& a:widgets)if(a.group<0){
+        for(const auto& a:widgets)if(a.group==-4){ShowWindow(a.hwnd,SW_HIDE);}
+        else if(a.group==-1||a.group==-2){
             int x=a.group==-1?a.x:panelX+a.x;
             int y=a.group==-1?a.y:bar+a.y;
             if(a.group==-1&&bar!=toolbarHeight&&a.x>=420){x-=408;y+=38;}
             MoveWindow(a.hwnd,x,y,a.w,a.h,TRUE);ShowWindow(a.hwnd,SW_SHOW);
         }
-        layoutPanel();InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
+        layoutPanel();
+        for(int id:{TabParts,TabColors,TabEyes,TabEffects,TabPaint})InvalidateRect(control(id),nullptr,TRUE);
+        for(int id=EffectCard0;id<=EffectCardLast;++id)InvalidateRect(control(id),nullptr,TRUE);
+        InvalidateRect(window,nullptr,TRUE);InvalidateRect(canvas,nullptr,FALSE);
     }
     Rect viewport()const{return view.artwork();}
     static std::size_t modeIndex(Mode m){return m==Mode::Portrait?0:1;}
@@ -629,13 +748,13 @@ struct App{
     }
     void refreshGallery(){
         auto& e=session->engine();const auto& list=e.catalog().list(e.mode(),session->category());
-        int count=static_cast<int>(list.size()),pages=std::max(1,(count+5)/6);
+        int count=static_cast<int>(list.size()),pages=std::max(1,(count+gallerySize-1)/gallerySize);
         galleryPage=std::clamp(galleryPage,0,pages-1);
-        for(int i=0;i<6;++i){
-            int ordinal=galleryPage*6+i+1;
+        for(int i=0;i<gallerySize;++i){
+            int ordinal=galleryPage*gallerySize+i+1;
             thumbs[i].reset();
-            if(tab==0&&ordinal<=count){
-                try{thumbs[i]=session->assetThumbnail(ordinal,80);}catch(const std::exception&){/* unavailable asset placeholder */}
+            if(ordinal<=count){
+                try{thumbs[i]=session->assetThumbnail(ordinal,96);}catch(const std::exception&){/* unavailable asset placeholder */}
             }
             EnableWindow(control(Gallery0+i),ordinal<=count);
             InvalidateRect(control(Gallery0+i),nullptr,TRUE);
@@ -643,10 +762,18 @@ struct App{
         setText(GalleryPage,std::to_wstring(galleryPage+1)+L" / "+std::to_wstring(pages));
         EnableWindow(control(GalleryPrev),galleryPage>0);EnableWindow(control(GalleryNext),galleryPage+1<pages);
     }
+    std::vector<int> visibleIrisIds()const{
+        std::vector<int> result;
+        for(int id:eyeStyleIds()){
+            int group=id<=13?1:id<=21?3:id<=29?2:4;
+            if(!irisGroup||irisGroup==group)result.push_back(id);
+        }
+        return result;
+    }
     void refreshIris(){
         if(tab!=3)return;
-        const auto& ids=eyeStyleIds();
-        const int pages=static_cast<int>((ids.size()+7)/8);
+        const auto ids=visibleIrisIds();
+        const int pages=std::max(1,static_cast<int>((ids.size()+7)/8));
         irisPage=std::clamp(irisPage,0,pages-1);
         for(int i=0;i<8;++i){
             const auto index=static_cast<std::size_t>(irisPage*8+i);
@@ -656,6 +783,7 @@ struct App{
         }
         setText(IrisPage,std::to_wstring(irisPage+1)+L" / "+std::to_wstring(pages));
         EnableWindow(control(IrisPrev),irisPage>0);EnableWindow(control(IrisNext),irisPage+1<pages);
+        for(int id=IrisGroup0;id<=IrisGroupLast;++id)InvalidateRect(control(id),nullptr,TRUE);
     }
     void refreshEyes(){
         if(tab!=3)return;
@@ -676,7 +804,7 @@ struct App{
         EnableWindow(control(EyeSuggested),suggestedEyeColor(session->eyeStyle(eyeSide)).has_value());
         slide(EyePupil,static_cast<int>(std::lround(eyes.pupil*100))-15);
         slide(EyeShine,static_cast<int>(std::lround(eyes.shine*100)));
-        const auto& ids=eyeStyleIds();
+        const auto ids=visibleIrisIds();
         auto it=std::find(ids.begin(),ids.end(),session->eyeStyle(eyeSide));
         irisPage=it==ids.end()?0:static_cast<int>(it-ids.begin())/8;
         refreshIris();
@@ -693,17 +821,47 @@ struct App{
             if(brushPreviewImage)drawImage(draw.hDC,*brushPreviewImage,r,true);
             return true;
         }
+        if((id>=ColorCard0&&id<=ColorCardLast)||(id>=Swatch0&&id<=SwatchLast)||
+           (id>=ColorGroup0&&id<=ColorGroup4)||(id>=EffectCard0&&id<=EffectCardLast)||(id>=IrisGroup0&&id<=IrisGroupLast)||
+           id==TabParts||id==TabColors||id==TabEffects||id==TabEyes||id==TabPaint||
+           id==PiecePrev||id==PieceNext||id==PieceNone||id==GalleryPrev||id==GalleryNext||
+           id==PieceColors||id==PieceFinish||id==PiecePaint||id==PieceEyes||
+           id==Random||id==RandomColor||id==PaletteSet||id==PalettePicker||(id>=Color1&&id<=Color3)){
+            RECT rr=draw.rcItem,txt=rr;
+            bool active=(id==TabParts&&tab==0)||(id==TabEffects&&tab==1)||(id==TabPaint&&tab==2)||(id==TabEyes&&tab==3)||(id==TabColors&&tab==4)||
+                (id>=ColorGroup0&&id<=ColorGroup4&&paletteGroup(static_cast<int>(currentPaletteField()))==id-ColorGroup0)||
+                (id>=EffectCard0&&id<=EffectCardLast&&effectGroup==id-EffectCard0)||
+                (id>=IrisGroup0&&id<=IrisGroupLast&&irisGroup==id-IrisGroup0)||
+                (id>=ColorCard0&&id<=ColorCardLast&&static_cast<int>(currentPaletteField())==id-ColorCard0);
+            auto bg=CreateSolidBrush(active?RGB(43,87,101):(draw.itemState&ODS_SELECTED)?RGB(57,65,73):RGB(51,57,64));
+            FillRect(draw.hDC,&rr,bg);DeleteObject(bg);
+            auto border=CreateSolidBrush(active?RGB(113,183,199):RGB(79,88,96));FrameRect(draw.hDC,&rr,border);DeleteObject(border);
+            std::optional<Pixel> color;
+            if(id>=ColorCard0&&id<=ColorCardLast)color=paletteColor(session->engine().state().palette,static_cast<PaletteField>(id-ColorCard0));
+            else if(id>=Swatch0&&id<=SwatchLast&&static_cast<std::size_t>(id-Swatch0)<palettePresets.size())color=palettePresets[id-Swatch0];
+            else if(id>=Color1&&id<=Color3&&static_cast<unsigned>(id-Color1)<session->colorCount())color=session->color(id-Color1);
+            if(color){RECT chip=rr;InflateRect(&chip,-5,-5);
+                if(id<Swatch0||id>SwatchLast){chip.right=chip.left+22;txt.left+=31;}
+                HBRUSH fill=CreateSolidBrush(RGB(color->r,color->g,color->b));FillRect(draw.hDC,&chip,fill);DeleteObject(fill);
+                FrameRect(draw.hDC,&chip,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            }
+            auto name=getText(id);InflateRect(&txt,-4,-2);
+            SetBkMode(draw.hDC,TRANSPARENT);SetTextColor(draw.hDC,draw.itemState&ODS_DISABLED?RGB(141,147,153):foreground);SelectObject(draw.hDC,font);
+            DrawTextW(draw.hDC,name.c_str(),-1,&txt,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+            if(draw.itemState&ODS_FOCUS){InflateRect(&rr,-3,-3);DrawFocusRect(draw.hDC,&rr);}
+            return true;
+        }
         const std::optional<Image>* thumbnail=nullptr;
         bool active=false;
-        if(id>=Gallery0&&id<=Gallery5){
-            int index=id-Gallery0;thumbnail=&thumbs[index];ordinal=galleryPage*6+index+1;
+        if(id>=Gallery0&&id<=Gallery11){
+            int index=id-Gallery0;thumbnail=&thumbs[index];ordinal=galleryPage*gallerySize+index+1;
             active=session->engine().selected(session->category())==ordinal;
         }else if(id>=Shape0&&id<=Shape4){
             int index=id-Shape0;thumbnail=&shapeThumbs[index];ordinal=index+1;
             active=session->engine().selected(Category::Eyes)==ordinal;
         }else if(id>=Iris0&&id<=Iris7){
             int index=id-Iris0;thumbnail=&irisThumbs[index];
-            auto pos=static_cast<std::size_t>(irisPage*8+index);const auto& ids=eyeStyleIds();
+            auto pos=static_cast<std::size_t>(irisPage*8+index);const auto ids=visibleIrisIds();
             if(pos<ids.size()){ordinal=ids[pos];active=session->eyeStyle(eyeSide)==ordinal;}
         }else return false;
         RECT r=draw.rcItem;FillRect(draw.hDC,&r,panelBrush);
@@ -730,6 +888,23 @@ struct App{
     }
     void refreshAssets(){
         auto& e=session->engine();auto c=session->category();
+        const int top=static_cast<int>(SendMessageW(control(CatalogList),LB_GETTOPINDEX,0,0));
+        SendMessageW(control(CatalogList),WM_SETREDRAW,FALSE,0);
+        SendMessageW(control(CatalogList),LB_RESETCONTENT,0,0);
+        int total=0;
+        for(int i=0;i<14;++i){
+            auto cat=static_cast<Category>(i+1);
+            const int n=static_cast<int>(e.catalog().list(e.mode(),cat).size());total+=n;
+            auto line=std::wstring(categoryNames[i])+L"   "+std::to_wstring(e.selected(cat))+L" / "+std::to_wstring(n);
+            SendMessageW(control(CatalogList),LB_ADDSTRING,0,reinterpret_cast<LPARAM>(line.c_str()));
+        }
+        SendMessageW(control(CatalogList),LB_SETCURSEL,static_cast<int>(c)-1,0);
+        RECT catalogRect{};GetClientRect(control(CatalogList),&catalogRect);
+        int rowHeight=static_cast<int>(SendMessageW(control(CatalogList),LB_GETITEMHEIGHT,0,0));
+        if(top>=0&&rowHeight>0&&static_cast<int>(c)-1>=top&&static_cast<int>(c)-1<top+std::max(1,static_cast<int>(catalogRect.bottom)/rowHeight))
+            SendMessageW(control(CatalogList),LB_SETTOPINDEX,top,0);
+        SendMessageW(control(CatalogList),WM_SETREDRAW,TRUE,0);InvalidateRect(control(CatalogList),nullptr,TRUE);
+        setText(CatalogTitle,L"Peças do catálogo — "+std::to_wstring(total)+L" artes");
         SendMessageW(control(AssetBox),CB_RESETCONTENT,0,0);
         const auto& list=e.catalog().list(e.mode(),c);
         bool allowNone=c!=Category::Body||list.empty();
@@ -737,7 +912,12 @@ struct App{
         for(const auto& a:list)item(AssetBox,a.filename.c_str());
         choose(AssetBox,allowNone?e.selected(c):e.selected(c)-1);
         EnableWindow(control(AssetBox),!list.empty());
-        galleryPage=std::max(0,(e.selected(c)-1)/6);refreshGallery();
+        EnableWindow(control(PiecePrev),!list.empty());EnableWindow(control(PieceNext),!list.empty());
+        EnableWindow(control(PieceNone),c!=Category::Body&&e.selected(c)>0);
+        setText(PieceHeading,std::wstring(categoryNames[static_cast<int>(c)-1])+L" — "+std::to_wstring(e.selected(c))+L" / "+std::to_wstring(list.size()));
+        EnableWindow(control(PieceFinish),e.selected(c)>0);
+        EnableWindow(control(PiecePaint),session->canPaint());
+        galleryPage=std::max(0,(e.selected(c)-1)/gallerySize);refreshGallery();
         for(unsigned i=0;i<3;++i){
             bool enabled=i<session->colorCount();EnableWindow(control(Color1+i),enabled);
             setText(Color1+i,enabled?(std::wstring(L"Cor ")+std::to_wstring(i+1)+L"   "+hex(session->color(i))):L"—");
@@ -1175,6 +1355,44 @@ struct App{
     void handleCommand(int id,int notification){
         if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
         auto& e=session->engine();
+        if(id==CatalogList&&notification==LBN_SELCHANGE){
+            int n=static_cast<int>(SendMessageW(control(CatalogList),LB_GETCURSEL,0,0));
+            if(n>=0&&n<14){session->setCategory(static_cast<Category>(n+1));sync();requestFrame();}return;
+        }
+        if(notification==BN_CLICKED){
+            if(id>=ColorGroup0&&id<=ColorGroup4){
+                for(int i=0;i<paletteFieldCount;++i)if(paletteGroup(i)==id-ColorGroup0){choose(PaletteFieldBox,i);break;}
+                syncPalette();return;
+            }
+            if(id>=ColorCard0&&id<=ColorCardLast){choose(PaletteFieldBox,id-ColorCard0);syncPalette();return;}
+            if(id>=Swatch0&&id<=SwatchLast){
+                const auto index=static_cast<std::size_t>(id-Swatch0);
+                if(index<palettePresets.size()){session->setPaletteColor(currentPaletteField(),palettePresets[index]);sync();requestFrame();}return;
+            }
+            if(id>=IrisGroup0&&id<=IrisGroupLast){irisGroup=id-IrisGroup0;irisPage=0;refreshIris();return;}
+            if(id>=EffectCard0&&id<=EffectCardLast){effectGroup=id-EffectCard0;choose(EffectGroup,effectGroup);layout();sync();requestFrame();return;}
+            if(id==PiecePrev||id==PieceNext||id==PieceNone){
+                auto c=session->category();int count=static_cast<int>(e.catalog().list(e.mode(),c).size());
+                if(count>0){
+                    int first=c==Category::Body?1:0,n=e.selected(c),span=count-first+1;
+                    if(id==PieceNone&&first==0)n=0;
+                    else if(id!=PieceNone)n=first+(std::max(0,n-first)+(id==PieceNext?1:span-1))%span;
+                    session->select(n);sync();requestFrame();
+                }return;
+            }
+            if(id==PieceFinish||id==PiecePaint||id==PieceColors||id==PieceEyes){
+                clearBrushCursor();session->cancelStroke();resetTransformSettings();
+                tab=id==PieceFinish?1:id==PiecePaint?2:id==PieceColors?4:3;
+                if(id==PieceFinish){effectGroup=2;choose(EffectGroup,2);}
+                if(id==PiecePaint){paintPanel=0;choose(PaintPanel,0);}
+                if(id==PieceColors){
+                    const int c=static_cast<int>(session->category());
+                    const int field=c==1?0:c<=4?1:c==5?2:c==6?3:c==9?4:c==10?19:c==11?22:c==12?7:c>=13?15:0;
+                    choose(PaletteFieldBox,field);
+                }
+                layout();sync();requestFrame();return;
+            }
+        }
         if(notification==CBN_SELCHANGE){
             if(id==PaintToolBox||id==ModeBox)clearBrushCursor();
             int n=selected(id);if(n<0)return;
@@ -1305,15 +1523,16 @@ struct App{
             case ResetView:view.reset();InvalidateRect(canvas,nullptr,FALSE);break;
             case GalleryPrev:--galleryPage;refreshGallery();return;
             case GalleryNext:++galleryPage;refreshGallery();return;
-            case Gallery0:case Gallery1:case Gallery2:case Gallery3:case Gallery4:case Gallery5:
-                session->select(galleryPage*6+id-Gallery0+1);sync();break;
+            case Gallery0:case Gallery1:case Gallery2:case Gallery3:case Gallery4:case Gallery5:case Gallery6:case Gallery7:case Gallery8:case Gallery9:case Gallery10:case Gallery11:
+                session->select(galleryPage*gallerySize+id-Gallery0+1);sync();break;
             case IrisPrev:--irisPage;refreshIris();return;
             case IrisNext:++irisPage;refreshIris();return;
             case Shape0:case Shape1:case Shape2:case Shape3:case Shape4:
                 session->selectEyeShape(id-Shape0+1);sync();break;
             case Iris0:case Iris1:case Iris2:case Iris3:case Iris4:case Iris5:case Iris6:case Iris7:{
                 auto index=static_cast<std::size_t>(irisPage*8+id-Iris0);
-                if(index<eyeStyleIds().size()){session->setEyeStyle(eyeSide,eyeStyleIds()[index]);sync();}break;
+                const auto ids=visibleIrisIds();
+                if(index<ids.size()){session->setEyeStyle(eyeSide,ids[index]);sync();}break;
             }
             case EyeHetero:session->setHeterochromia(checked(id));if(!checked(id))eyeSide=EyeSide::Left;refreshEyes();break;
             case EyeReset:session->resetEyes();eyeSide=EyeSide::Left;sync();break;
@@ -1459,6 +1678,14 @@ struct App{
     void handleSlider(HWND sliderWindow){
         int id=GetDlgCtrlID(sliderWindow);int n=slideValue(id);float value=n/100.f;
         auto& e=session->engine();auto& f=e.effects();
+        if(id==ColorHue||id==ColorSaturation||id==ColorValue){
+            auto color=fromHsv({static_cast<float>(slideValue(ColorHue)),slideValue(ColorSaturation)/100.f,slideValue(ColorValue)/100.f});
+            session->setPaletteColor(currentPaletteField(),color);
+            setText(PaletteHex,hex(color));
+            check(Background,e.state().backgroundOn);check(Raw,e.state().rawPreview);check(EffectsEnabled,e.state().effectsEnabled);check(BrowLink,e.state().palette.linkBrows);
+            for(int i=ColorCard0;i<=ColorCardLast;++i)InvalidateRect(control(i),nullptr,TRUE);
+            requestFrame();return;
+        }
         switch(id){
             case SurfaceAlpha1:case SurfaceAlpha2:case SurfaceOpacity:{
                 if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
@@ -1534,10 +1761,11 @@ LRESULT CALLBACK PanelProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(!app)return DefWindowProcW(hwnd,msg,wp,lp);
     try{
         switch(msg){
-            case WM_COMMAND:case WM_HSCROLL:case WM_DRAWITEM:case WM_CTLCOLORSTATIC:
+            case WM_COMMAND:case WM_HSCROLL:case WM_DRAWITEM:case WM_CTLCOLORSTATIC:case WM_CTLCOLORLISTBOX:
                 return SendMessageW(app->window,msg,wp,lp);
             case WM_VSCROLL:app->panelScroll(wp);return 0;
             case WM_MOUSEWHEEL:
+                if(hwnd==app->catalogHost)return DefWindowProcW(hwnd,msg,wp,lp);
                 if(app->wheelOverPanel(lp)){app->panelWheel(GET_WHEEL_DELTA_WPARAM(wp));return 0;}
                 return SendMessageW(app->window,msg,wp,lp);
             case WM_ERASEBKGND:{RECT r{};GetClientRect(hwnd,&r);FillRect(reinterpret_cast<HDC>(wp),&r,app->panelBrush);return 1;}
@@ -1667,7 +1895,7 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             case WM_DRAWITEM:if(lp&&app->drawGallery(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)))return TRUE;break;
             case WM_HSCROLL:if(lp)app->handleSlider(reinterpret_cast<HWND>(lp));return 0;
             case WM_TIMER:if(wp==1){app->render();return 0;}break;
-            case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,foreground);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(app->panelBrush);}
+            case WM_CTLCOLORLISTBOX:case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,foreground);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(app->panelBrush);}
             case WM_ERASEBKGND:{
                 auto dc=reinterpret_cast<HDC>(wp);RECT r{};GetClientRect(hwnd,&r);FillRect(dc,&r,app->panelBrush);return 1;
             }
@@ -1686,7 +1914,7 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         // a failed stroke commit or failed save/preferences operation.
         if(msg==WM_COMMAND){
             const int id=LOWORD(wp);
-            if(id==ModeBox||id==AssetBox||id==EyeShapeBox||(id>=Gallery0&&id<=Gallery5)||(id>=Shape0&&id<=Shape4)||(id>=Iris0&&id<=Iris7))
+            if(id==ModeBox||id==AssetBox||id==EyeShapeBox||id==PiecePrev||id==PieceNext||id==PieceNone||(id>=Gallery0&&id<=Gallery11)||(id>=Shape0&&id<=Shape4)||(id>=Iris0&&id<=Iris7))
                 try{app->sync();app->requestFrame();}catch(const std::exception&){}
         }
         app->error(e);
@@ -1703,6 +1931,17 @@ void smokeControls(App& app){
     int canvasSize=app.session->engine().canvasSize();
     app.render();checkUi(app.frameSize==std::min(canvasSize,500)&&!app.pixels.empty(),"initial render failed");
     click(TabColors);checkUi(app.tab==4,"color tab disconnected");
+    click(ColorGroup0+2);click(ColorCard0+4);click(Swatch0);
+    checkUi(app.currentPaletteField()==PaletteField::Outfit1&&app.session->engine().state().palette.outfit.primary==Pixel(242,198,168,255),"visual palette disconnected");
+    app.slide(ColorHue,120);app.slide(ColorSaturation,100);app.slide(ColorValue,100);
+    SendMessageW(app.panelHost,WM_HSCROLL,MAKEWPARAM(TB_ENDTRACK,0),reinterpret_cast<LPARAM>(app.control(ColorValue)));
+    checkUi(app.session->engine().state().palette.outfit.primary==Pixel(0,255,0,255),"HSV color controls disconnected");
+    SendMessageW(app.control(CatalogList),LB_SETCURSEL,8,0);
+    SendMessageW(app.catalogHost,WM_COMMAND,MAKEWPARAM(CatalogList,LBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(CatalogList)));
+    checkUi(app.session->category()==Category::Outfit,"visual catalogue disconnected");
+    click(TabParts);click(PieceFinish);checkUi(app.tab==1&&app.effectGroup==2,"piece finish shortcut disconnected");
+    click(TabParts);click(PiecePaint);checkUi(app.tab==2&&app.paintPanel==0,"piece paint shortcut disconnected");
+    click(TabColors);
     combo(PaletteFieldBox,static_cast<int>(PaletteField::Background));
     app.setText(PaletteHex,L"#112233");click(PaletteSet);
     checkUi(app.session->engine().state().palette.background==Pixel(17,34,51,255)&&app.session->engine().state().backgroundOn,"HEX control disconnected");
@@ -1711,6 +1950,8 @@ void smokeControls(App& app){
     checkUi(app.session->engine().finish(Category::Outfit).textureStyle==2,"texture control disconnected");
     click(ClearTextures);checkUi(app.session->engine().finish(Category::Outfit).textureStyle==0,"clear textures disconnected");
     click(TabEyes);checkUi(app.tab==3,"eyes tab disconnected");
+    click(IrisGroup0+4);checkUi(app.visibleIrisIds().size()==9&&app.visibleIrisIds().front()==30,"legacy iris group disconnected");
+    click(IrisGroup0);checkUi(app.visibleIrisIds().size()==38,"all iris styles unavailable");
     click(TabPaint);combo(PaintCategoryBox,8);combo(ChannelBox,2);
     for(int i=0;i<11;++i){combo(PaintPanel,i);checkUi(app.paintPanel==i,"paint panel disconnected");}
     combo(PaintToolBox,0);combo(PaintPanel,0);
@@ -1888,6 +2129,7 @@ void smokeEmpty(App& app,const std::filesystem::path& fixture){
     app.replaceArtRoot(fixture/L"artes ç"/"assets");app.render();
     checkUi(app.session->engine().selected(Category::Body)&&IsWindowEnabled(app.control(Export)),
             "valid assets root did not enable export");
+    checkUi(discoverArtRoot(fixture)==fixture/L"artes ç","packaged nested art root not discovered");
     auto root=app.root;auto before=app.session->engine().state().palette;
     SendMessageW(app.window,WM_COMMAND,MAKEWPARAM(TabParts,BN_CLICKED),0);
     app.choose(CategoryBox,0);SendMessageW(app.panelHost,WM_COMMAND,MAKEWPARAM(CategoryBox,CBN_SELCHANGE),reinterpret_cast<LPARAM>(app.control(CategoryBox)));

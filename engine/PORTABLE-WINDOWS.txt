@@ -2,13 +2,17 @@ AVATAR STUDIO NATIVE 0.28.3 — WINDOWS 10/11 x64
 
 1. Extraia todos os arquivos do ZIP em uma pasta.
 2. Execute AvatarStudio.exe. Não instale Lua, LÖVE, Qt, Python ou vcpkg.
-3. Clique em Artes… e escolha a pasta que contém assets/Retrato e
-   assets/corpo_inteiro (ou a própria pasta assets). Nenhuma arte particular
-   faz parte do ZIP. Se a pasta tiver apenas corpo inteiro, esse modo abre
+3. Mantenha assets/Retrato e assets/corpo_inteiro ao lado do executável,
+   ou dentro de uma única subpasta da pasta do programa. O acervo é
+   detectado automaticamente. O botão Artes… é uma alternativa se o
+   acervo estiver fora da pasta do programa. Nenhuma arte privada faz
+   parte do ZIP público. Se houver apenas corpo inteiro, esse modo abre
    automaticamente. A pasta escolhida é memorizada para a próxima abertura.
    Uma pasta ou PNG inválido não substitui o avatar em edição.
-4. Use Peças, Cores, Olhos, Efeitos e Pintura. Em janelas pequenas,
-   a barra superior quebra em duas linhas e o painel lateral tem rolagem.
+4. À esquerda, escolha a categoria, use as miniaturas ou avance/volte
+   nas peças. À direita, personalize cores, olhos, efeitos e pintura.
+   Em janelas pequenas, use Peças para abrir o catálogo e a rolagem para
+   acessar os controles inferiores.
    A roda do mouse controla o zoom (50% a 800%); os dois catálogos
    mantêm enquadramentos independentes. Em Pintura > Camada, use o HEX
    ou as cores prontas para mudar a cor uniforme de sombra/luz manual.
@@ -18,7 +22,7 @@ AVATAR STUDIO NATIVE 0.28.3 — WINDOWS 10/11 x64
    Abrir… também importa arquivos .txt das versões Lua.
 
 Não altere o acervo original. Projetos .avatar são o formato do editor C++;
-o Lua permanece disponível separadamente. O ZIP inclui o executável com
+a antiga implementação Lua permanece no histórico do Git. O ZIP inclui o executável com
 libpng vinculada estaticamente e componentes de licença do Krita utilizados
 pelo motor. Não inclui artes privadas. O EXE não é assinado digitalmente.
 

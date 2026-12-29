@@ -121,13 +121,15 @@ CharacterEngine::Loaded& CharacterEngine::load(Mode mode,Category category,int n
         throw std::runtime_error("asset must match the avatar canvas dimensions");
     return loaded_.emplace(std::move(key),Loaded{Piece(std::move(original)),false}).first->second;
 }
+void CharacterEngine::prepareEditable(Loaded& loaded,Mode mode,Category category,int n){
+    if(!loaded.maskReady){
+        auto material=recolor(loaded.piece.source(),mode,category,n,states_[index(mode)].palette,nullptr,renderWorkers_);
+        loaded.piece.setEditableMask(std::move(material.editableMask));loaded.maskReady=true;
+    }
+}
 CharacterEngine::Loaded& CharacterEngine::loadEditable(Mode mode,Category category,int n){
     auto& loaded=load(mode,category,n);
-    if(!loaded.edited){
-        auto material=recolor(loaded.piece.source(),mode,category,n,states_[index(mode)].palette,nullptr,renderWorkers_);
-        loaded.piece.setEditableMask(std::move(material.editableMask));
-        loaded.edited=true;
-    }
+    prepareEditable(loaded,mode,category,n);loaded.edited=true;
     return loaded;
 }
 Piece& CharacterEngine::edit(Category category){

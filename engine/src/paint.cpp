@@ -353,6 +353,25 @@ void rasterizeTransform(detail::TiledRaster& target,const Stroke& stroke){
 Rect patchRegion(const RasterPatch& patch,int w,int h){
     return intersect({patch.x,patch.y,patch.x+patch.image->width(),patch.y+patch.image->height()},{0,0,w,h});
 }
+struct SurfacePreviewRaster {
+    const detail::TiledRaster* base;
+    const Image& source;
+    const std::vector<std::uint8_t>& material;
+    const SurfaceDraft& draft;
+    SurfaceSampler sample;
+    int width()const noexcept{return source.width();}
+    int height()const noexcept{return source.height();}
+    Pixel at(int x,int y)const{
+        auto result=base?base->at(x,y):Pixel{};
+        const auto& a=draft.paint.area;
+        if(x<a.x0||x>=a.x1||y<a.y0||y>=a.y1)return result;
+        auto i=static_cast<std::size_t>(y)*width()+x;
+        if(!source.pixels()[i].a||(!material.empty()&&!material[i]))return result;
+        const float coverage=draft.paint.style.opacity*(draft.selection?f(draft.selection->coverage(x,y)):1.f);
+        if(!coverage)return result;
+        return over(result,sample(x+.5f,y+.5f),coverage);
+    }
+};
 void rasterize(detail::TiledRaster& target,const Stroke& s){
     if(s.surface){
         const auto& p=*s.surface;SurfaceSampler sample(p.style,p.start,p.end);
@@ -677,6 +696,9 @@ void detail::TiledRaster::applyDelta(const Delta& delta,bool forward){
         block=next;
         refreshFlatBlock(change.index);
     }
+}
+detail::TiledRaster detail::TiledRaster::sharedBlocks()const{
+    TiledRaster result(width_,height_);result.blocks_=blocks_;result.occupied_=occupied_;return result;
 }
 void detail::TiledRaster::set(int x,int y,Pixel pixel){
     const bool nonzero=pixel!=Pixel{};
@@ -1113,6 +1135,30 @@ void Layer::cancelStroke(){
         ++historyStats_.cachedCancel;changed();
     }else{++historyStats_.replayedCancel;rebuild();}
 }
+std::optional<SurfaceEditBase> Layer::prepareSurfaceEdit()const{
+    if(!canEditLastSurface())return {};
+    const auto index=history_.size()-1;
+    if(auto it=historyCache_.find(index);it!=historyCache_.end()){
+        auto base=raster_.sharedBlocks();base.applyDelta(it->second.delta,false);
+        return SurfaceEditBase(std::move(base),it->second.before,revision_);
+    }
+    // The base is replayed at most once per edit session when its delta was evicted.
+    Layer reconstructed(raster_.width(),raster_.height(),blend_);
+    for(std::size_t i=0;i<index;++i){rasterize(reconstructed.raster_,history_[i]);reconstructed.include(history_[i]);}
+    return SurfaceEditBase(std::move(reconstructed.raster_),reconstructed.affected_,revision_);
+}
+bool Layer::replaceLastSurface(const SurfaceEditBase& base,SurfaceStyle style,Point start,Point end){
+    if(!canEditLastSurface()||base.revision_!=revision_)return false;
+    Stroke updated;updated.selection=history_.back().selection;
+    updated.surface.emplace(SurfacePaint{std::move(style),start,end,history_.back().surface->area});
+    validate(updated,raster_.width(),raster_.height());
+    // Prepare the new pixels and delta first; the original history stays intact if validation or rendering fails.
+    auto fresh=base.raster_.sharedBlocks();fresh.beginDelta(historyBudget_);
+    rasterize(fresh,updated);auto delta=fresh.finishDelta();
+    const auto index=history_.size()-1;
+    raster_=std::move(fresh);history_.back()=std::move(updated);affected_=base.bounds_;include(history_.back());
+    redo_.clear();discardRedoDeltas(index);remember(index,std::move(delta),base.bounds_);changed();return true;
+}
 bool Layer::transformSelection(SelectionPtr selection,SelectionTransform transform){
     if(!selection||!selection->pixelCount())return false;
     if(active_)throw std::logic_error("stroke active");
@@ -1466,20 +1512,50 @@ Image Piece::renderRegion(const Image& recolored,int ox,int oy) const{
     return out;
 }
 Image Piece::renderPreviewRegion(const Image& recolored,int ox,int oy,int width,int height)const{
+    return renderSampledRegion(recolored,ox,oy,width,height,Channel::Drawing,nullptr);
+}
+Image Piece::renderSurfacePreviewRegion(const Image& recolored,int ox,int oy,int width,int height,Channel channel,const SurfaceDraft& request)const{
+    auto draft=request;
+    auto it=layers_.find(channel);
+    if(it!=layers_.end()&&!it->second.visible())return renderPreviewRegion(recolored,ox,oy,width,height);
+    if(draft.replacing&&(it==layers_.end()||!it->second.canEditLastSurface()||it->second.revision()!=draft.replacing->revision_))
+        return renderPreviewRegion(recolored,ox,oy,width,height);
+    if(!draft.replacing){
+        draft.paint.area=sourceBounds_;
+        if(draft.selection)draft.paint.area=intersect(draft.paint.area,selectionBounds(*draft.selection));
+    }
+    if(draft.paint.area.empty()||(draft.selection&&!draft.selection->pixelCount())||
+        std::hypot(draft.paint.end.x-draft.paint.start.x,draft.paint.end.y-draft.paint.start.y)<.01f)
+        return renderPreviewRegion(recolored,ox,oy,width,height);
+    Stroke validation;validation.surface=draft.paint;validation.selection=draft.selection;
+    validate(validation,source_.width(),source_.height());draft.paint=*validation.surface;
+    return renderSampledRegion(recolored,ox,oy,width,height,channel,&draft);
+}
+Image Piece::renderSampledRegion(const Image& recolored,int ox,int oy,int width,int height,Channel channel,const SurfaceDraft* draft)const{
     if(width<1||height<1||width>source_.width()||height>source_.height()||
        ox<0||oy<0||ox>width-recolored.width()||oy>height-recolored.height())
         throw std::out_of_range("invalid preview crop");
-    if(width==source_.width()&&height==source_.height())return renderRegion(recolored,ox,oy);
+    if(!draft&&width==source_.width()&&height==source_.height())return renderRegion(recolored,ox,oy);
     Image out=recolored;
     for(Channel ch:{Channel::Drawing,Channel::Texture,Channel::Shadow,Channel::Light}){
         auto it=layers_.find(ch);
         const Layer* layer=it==layers_.end()?nullptr:&it->second;
-        const bool painted=layer&&layer->visible()&&layer->opacity()>0&&layer->allocatedTileCount();
+        const bool staging=draft&&ch==channel&&(!layer||layer->visible());
+        const float opacity=layer?layer->opacity():1.f;
+        const bool painted=opacity>0&&(staging||(layer&&layer->visible()&&layer->allocatedTileCount()));
         const bool weave=ch==Channel::Texture&&weave_&&weave_->opacity>0&&weave_->intensity>0;
         if(!painted&&!weave)continue;
-        const int dx=painted?static_cast<int>(std::lround(layer->blur()*.018f*source_.width())):0;
-        const int dy=painted?static_cast<int>(std::lround(layer->blur()*.018f*source_.height())):0;
-        auto bounds=painted?layer->affectedBounds():Rect{};
+        const int dx=painted&&layer?static_cast<int>(std::lround(layer->blur()*.018f*source_.width())):0;
+        const int dy=painted&&layer?static_cast<int>(std::lround(layer->blur()*.018f*source_.height())):0;
+        const auto blend=layer?layer->blend():ch==Channel::Shadow||ch==Channel::Texture?Blend::Multiply:ch==Channel::Light?Blend::Screen:Blend::Normal;
+        auto bounds=painted&&layer?layer->affectedBounds():Rect{};
+        std::optional<SurfacePreviewRaster> staged;
+        if(staging){
+            const auto* base=draft->replacing?&draft->replacing->raster_:layer?&layer->raster_:nullptr;
+            if(draft->replacing)bounds=draft->replacing->bounds_;
+            bounds=unite(bounds,draft->paint.area);
+            staged.emplace(SurfacePreviewRaster{base,source_,editableMask_,*draft,SurfaceSampler(draft->paint.style,draft->paint.start,draft->paint.end)});
+        }
         for(int y=0;y<out.height();++y){
             int ny=detail::nativeCoordinate(y+oy,height,source_.height());
             for(int x=0;x<out.width();++x){
@@ -1493,8 +1569,9 @@ Image Piece::renderPreviewRegion(const Image& recolored,int ox,int oy,int width,
                     p=clipped(p,weavePixel(nx,ny,w.color,w.spacing,w.intensity),w.opacity*m,w.blend);
                 }
                 if(painted&&nx>=bounds.x0-dx&&nx<bounds.x1+dx&&ny>=bounds.y0-dy&&ny<bounds.y1+dy){
-                    auto overlay=dx||dy?blurred(layer->raster_,nx,ny,dx,dy):layer->raster_.at(nx,ny);
-                    p=clipped(p,overlay,layer->opacity()*m,layer->blend());
+                    auto overlay=staged?(dx||dy?blurred(*staged,nx,ny,dx,dy):staged->at(nx,ny)):
+                        (dx||dy?blurred(layer->raster_,nx,ny,dx,dy):layer->raster_.at(nx,ny));
+                    p=clipped(p,overlay,opacity*m,blend);
                 }
             }
         }

@@ -428,6 +428,38 @@ int main(){
     CHECK(surfacePiece->layer(Channel::Shadow).raster().pixels()==surfacePixels);
     CHECK(surfacePiece->layer(Channel::Texture).raster().pixels()==patternedPixels);
     CHECK(surfaceReload.engine().render().pixels()==surfaces.engine().render().pixels());
+    // Preview is transient: no edited piece, dirty flag or cached draft pixels survive cancellation.
+    EditorSession materialEditor(t.path,size);materialEditor.engine().select(Category::Eyes,0);
+    materialEditor.setPaintTool(PaintTool::Surface);materialEditor.setSurfaceStyle(gradient);
+    auto cleanMaterial=materialEditor.engine().renderPreview(64);
+    CHECK(materialEditor.beginStroke(nativeView,10,10));materialEditor.appendStroke(nativeView,55,45);
+    auto draftMaterial=materialEditor.renderSurfacePreview(64);
+    CHECK(draftMaterial.pixels()!=cleanMaterial.pixels()&&!materialEditor.dirty());
+    CHECK(materialEditor.engine().editedPiece(Category::Outfit)==nullptr);
+    CHECK(materialEditor.engine().renderPreview(64).pixels()==cleanMaterial.pixels());
+    materialEditor.cancelStroke();CHECK(!materialEditor.pendingSurface()&&materialEditor.engine().renderPreview(64).pixels()==cleanMaterial.pixels());
+    CHECK(materialEditor.beginStroke(nativeView,10,10));materialEditor.appendStroke(nativeView,55,45);materialEditor.endStroke();
+    CHECK(materialEditor.engine().renderPreview(64).pixels()==draftMaterial.pixels());
+    auto editFile=t.path/"edit-material.avatar";materialEditor.save(editFile);
+    CHECK(materialEditor.beginSurfaceEdit()&&materialEditor.editingSurface()&&!materialEditor.dirty());
+    auto editedStyle=materialEditor.surfaceStyle();editedStyle.mode=SurfaceMode::Stripes;
+    editedStyle.second={30,200,40,255};materialEditor.setSurfaceStyle(editedStyle);
+    CHECK(materialEditor.beginStroke(nativeView,20,12));materialEditor.appendStroke(nativeView,35,20);materialEditor.endStroke();
+    auto editPreview=materialEditor.renderSurfacePreview(64);
+    CHECK(editPreview.pixels()!=draftMaterial.pixels()&&!materialEditor.dirty());
+    CHECK(materialEditor.engine().renderPreview(64).pixels()==draftMaterial.pixels());
+    materialEditor.cancelSurfaceEdit();CHECK(!materialEditor.editingSurface()&&materialEditor.engine().renderPreview(64).pixels()==draftMaterial.pixels());
+    CHECK(materialEditor.beginSurfaceEdit());materialEditor.setSurfaceStyle(editedStyle);
+    CHECK(materialEditor.beginStroke(nativeView,20,12));materialEditor.appendStroke(nativeView,35,20);materialEditor.endStroke();
+    CHECK(materialEditor.applySurfaceEdit()&&materialEditor.dirty()&&!materialEditor.editingSurface());
+    CHECK(materialEditor.engine().renderPreview(64).pixels()==editPreview.pixels());
+    CHECK(materialEditor.engine().editedPiece(Category::Outfit)->layer(Channel::Drawing).strokes().size()==1);
+    CHECK(materialEditor.undo()&&materialEditor.engine().renderPreview(64).pixels()==cleanMaterial.pixels());
+    CHECK(materialEditor.redo()&&materialEditor.engine().renderPreview(64).pixels()==editPreview.pixels());
+    materialEditor.save(editFile);
+    EditorSession editedReload(t.path,size);editedReload.open(editFile);
+    CHECK(editedReload.engine().renderPreview(64).pixels()==editPreview.pixels()&&editedReload.canEditLastSurface());
+    CHECK(editedReload.beginSurfaceEdit());editedReload.setChannel(Channel::Light);CHECK(!editedReload.editingSurface());
     EditorSession empty(t.path/"empty",size);CHECK(!empty.canPaint());
     std::cout<<"Native editor controller: fill, geometric tools, eyedropper, batched input and project persistence passed\n";
 }

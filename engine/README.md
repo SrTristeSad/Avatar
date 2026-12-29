@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 25, 0.25.0)
+# Avatar Studio Native — núcleo C++ (etapa 26, 0.26.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -939,10 +939,38 @@ com uma mesa digitalizadora e driver Windows Ink.
   pincéis, e seus parâmetros não têm edição posterior direta na interface;
   pode-se desfazer a aplicação e refazê-la com outras opções.
 
+## Etapa 26 — Prévia direta e edição de materiais
+
+- Prévia do gradiente ou padrão durante o arraste. O compositor amostra a
+  operação virtual nas coordenadas nativas, com alfa, seleção gradual,
+  máscara de material, modo de mesclagem, opacidade e desfoque do canal.
+  A prévia respeita a ordem das peças e canais e não rasteriza a tela inteira.
+- A Win32 limita a prévia interativa de materiais a 500 px e usa o timer
+  de quadros existente. O desenho definitivo e a exportação mantêm
+  a resolução nativa. Os pixels da prévia não entram no cache da pintura
+  ou do quadro definitivo, nem tornam a peça editada ou o projeto sujo.
+- **Editar última** recupera o tipo, cores, opacidade, PNG, máscara e
+  direção da última operação de material do canal. As opções alteram o
+  rascunho; arrastar um novo eixo altera posição, rotação e escala.
+  **Aplicar** substitui a operação; **Cancelar** ou Esc descartam o rascunho.
+- A base anterior à operação é preparada uma única vez: usa blocos
+  compartilhados do delta de undo, ou reconstrói a história anterior
+  se o delta foi removido do cache. O motor rejeita bases obsoletas.
+  A troca dos pixels ocorre somente após validar e rasterizar a nova
+  operação; o histórico anterior e a máscara original são preservados.
+- O formato continua avatar-native-11, inclusive para materiais
+  reeditados. Testes comparam a prévia e o resultado final pixel a pixel,
+  testam cancelar, editar, desfazer/refazer e salvar/reabrir.
+- Limites: apenas o material que é a última operação do canal pode ser
+  reeditado. A aplicação substitui esse registro; desfazer remove a
+  aplicação atualizada (não restaura separadamente suas configurações
+  antigas). A base de edição é temporária e pode consumir memória extra;
+  seu tamanho não aparece nas estatísticas dos caches.
+
 ## Próximas migrações
 
-1. Prévia interativa de materiais no canvas, ajustes de escala/rotação
-   e aperfeiçoamento de acabamentos das roupas.
+1. Biblioteca de materiais personalizados, controles precisos de escala e
+   ângulo e acabamentos específicos de tecidos.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -952,4 +980,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 24 passou no CI; a etapa 25 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 25 passou no CI; a etapa 26 requer nova compilação e validação visual.

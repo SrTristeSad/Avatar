@@ -79,6 +79,13 @@ public:
     const SurfaceStyle& surfaceStyle()const noexcept{return surfaceStyle_;}
     void setSurfaceStyle(SurfaceStyle style);
     void importSurfaceImage(const std::filesystem::path& png);
+    bool canEditLastSurface()const;
+    bool beginSurfaceEdit();
+    bool editingSurface()const noexcept{return surfaceEdit_.has_value();}
+    bool applySurfaceEdit();
+    void cancelSurfaceEdit();
+    std::optional<SurfaceDraft> pendingSurface()const;
+    Image renderSurfacePreview(int size);
     bool fillAt(Rect viewport,int x,int y);
     const SelectionPtr& selection()const noexcept{return selection_;}
     SelectionMode selectionMode()const noexcept{return selectionMode_;}
@@ -159,6 +166,8 @@ private:
     std::optional<StrokeSymmetry> symmetry()const;
     FillOptions fillOptions_;
     SurfaceStyle surfaceStyle_;
+    struct SurfaceEditing {SurfaceEditBase base;SurfacePaint paint;SelectionPtr selection;SurfaceStyle previousStyle;};
+    std::optional<SurfaceEditing> surfaceEdit_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;
     std::optional<RasterPatch> clipboard_;

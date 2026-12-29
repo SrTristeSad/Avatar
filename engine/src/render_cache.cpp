@@ -137,7 +137,15 @@ Image CharacterEngine::renderPreview(int resolution){
     if(resolution<1||resolution>size_)throw std::invalid_argument("preview size outside canvas");
     return renderAtSize(resolution);
 }
-Image CharacterEngine::renderAtSize(int resolution){
+Image CharacterEngine::renderSurfacePreview(int resolution,Category category,Channel channel,const SurfaceDraft& draft){
+    if(resolution<1||resolution>size_)throw std::invalid_argument("preview size outside canvas");
+    if(category==Category::Eyes||category==Category::Brows||category==Category::Mouth||category==Category::Nose||
+        channel<Channel::Drawing||channel>Channel::Light||!selected(category))
+        throw std::invalid_argument("invalid surface preview target");
+    auto& loaded=load(category);prepareEditable(loaded,mode_,category,selected(category));
+    return renderAtSize(resolution,category,channel,&draft);
+}
+Image CharacterEngine::renderAtSize(int resolution,Category draftCategory,Channel draftChannel,const SurfaceDraft* draft){
     ++renderStats_.frames;
     FrameSignature signature;
     signature.mode=mode_;signature.resolution=resolution;signature.state=state();
@@ -151,10 +159,10 @@ Image CharacterEngine::renderAtSize(int resolution){
         auto it=finishes_.find(Key{mode_,c,catalog_.at(mode_,c,ordinal).filename});
         if(it!=finishes_.end())signature.finishes[at]=it->second;
     }
-    if(frameCache_&&frameCache_->signature==signature){
+    if(!draft&&frameCache_&&frameCache_->signature==signature){
         ++renderStats_.frameHits;Image result=frameCache_->image;trimMemory();return result;
     }
-    frameCache_.reset();
+    if(!draft)frameCache_.reset();
     auto bg=state().palette.background;bg.a=255;
     Image result(resolution,resolution,state().backgroundOn?bg:Pixel{});
     auto draw=[&](Category c){
@@ -211,6 +219,11 @@ Image CharacterEngine::renderAtSize(int resolution){
         }
         entry->lastUsed=++cacheClock_;
         const Image* image=&*entry->material;
+        // Preview the one draft without publishing draft pixels to either render cache.
+        if(draft&&c==draftCategory&&visual.effectsEnabled){
+            auto staged=piece.renderSurfacePreviewRegion(*entry->material,bounds.x0,bounds.y0,resolution,resolution,draftChannel,*draft);
+            compositeOverAt(result,staged,bounds.x0,bounds.y0);trimCache();return;
+        }
         if(visual.effectsEnabled&&loaded->edited&&(!piece.layers().empty()||piece.weave())){
             if(entry->painted&&entry->paintStamp==signature.stamps[at]){
                 ++renderStats_.paintHits;
@@ -233,7 +246,7 @@ Image CharacterEngine::renderAtSize(int resolution){
     draw(Category::FrontHair);draw(Category::CompleteHair);
     if(state().browsInFront)draw(Category::Brows);
     draw(Category::Accessory);
-    if(cacheBudget_)frameCache_=CachedFrame{std::move(signature),result};
+    if(!draft&&cacheBudget_)frameCache_=CachedFrame{std::move(signature),result};
     trimMemory();
     return result;
 }

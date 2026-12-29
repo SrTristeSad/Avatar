@@ -291,11 +291,55 @@ void EditorSession::setSurfaceStyle(SurfaceStyle style){
     if(style.mode<SurfaceMode::Linear||style.mode>SurfaceMode::ImagePattern||!std::isfinite(style.opacity)||
        (style.mode==SurfaceMode::ImagePattern&&!style.image.get()))
         throw std::invalid_argument("invalid surface style");
-    style.opacity=std::clamp(style.opacity,0.f,1.f);cancelStroke();surfaceStyle_=std::move(style);
+    style.opacity=std::clamp(style.opacity,0.f,1.f);
+    if(surfaceEdit_){pendingShape_.reset();surfaceEdit_->paint.style=style;}
+    else cancelStroke();
+    surfaceStyle_=std::move(style);
 }
 void EditorSession::importSurfaceImage(const std::filesystem::path& png){
     auto style=surfaceStyle_;style.image=BrushImage(loadPng(png,BrushImage::maxDimension));style.mode=SurfaceMode::ImagePattern;
     setSurfaceStyle(std::move(style));
+}
+bool EditorSession::canEditLastSurface()const{
+    auto* l=existingLayer();return canPaint()&&l&&l->canEditLastSurface();
+}
+bool EditorSession::beginSurfaceEdit(){
+    cancelStroke();if(!canEditLastSurface())return false;
+    const auto* l=existingLayer();auto base=l->prepareSurfaceEdit();if(!base)return false;
+    const auto& last=l->strokes().back();
+    surfaceEdit_=SurfaceEditing{std::move(*base),*last.surface,last.selection,surfaceStyle_};
+    surfaceStyle_=last.surface->style;paintTool_=PaintTool::Surface;return true;
+}
+void EditorSession::cancelSurfaceEdit(){
+    if(!surfaceEdit_)return;
+    pendingShape_.reset();surfaceStyle_=std::move(surfaceEdit_->previousStyle);surfaceEdit_.reset();
+}
+bool EditorSession::applySurfaceEdit(){
+    if(!surfaceEdit_||strokeActive())return false;
+    const auto& s=*surfaceEdit_;
+    if(!canEditLastSurface()||!layer().replaceLastSurface(s.base,s.paint.style,s.paint.start,s.paint.end)){
+        cancelSurfaceEdit();return false;
+    }
+    surfaceEdit_.reset();markDirty();return true;
+}
+std::optional<SurfaceDraft> EditorSession::pendingSurface()const{
+    if(pendingShape_&&pendingShape_->surface){
+        const auto& shape=*pendingShape_;
+        if(surfaceEdit_){
+            auto draft=surfaceEdit_->paint;
+            if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)>=.01f){draft.start=shape.start;draft.end=shape.end;}
+            return SurfaceDraft{draft,surfaceEdit_->selection,&surfaceEdit_->base};
+        }
+        if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)<.01f)return {};
+        return SurfaceDraft{SurfacePaint{*shape.surface,shape.start,shape.end,{}},shape.selection,nullptr};
+    }
+    if(surfaceEdit_)return SurfaceDraft{surfaceEdit_->paint,surfaceEdit_->selection,&surfaceEdit_->base};
+    return {};
+}
+Image EditorSession::renderSurfacePreview(int size){
+    auto draft=pendingSurface();
+    if(!draft||!canPaint())return engine_.renderPreview(size);
+    return engine_.renderSurfacePreview(size,category_,channel_,*draft);
 }
 void EditorSession::setDrawingAssist(DrawingAssist a){
     if(a.guide<GuideMode::None||a.guide>GuideMode::Diagonal45||!std::isfinite(a.gridSpacing)||!std::isfinite(a.axisX)||!std::isfinite(a.axisY))
@@ -333,7 +377,7 @@ Point EditorSession::constrain(Point p,Point anchor,bool directional)const{
     return p;
 }
 std::vector<Point> EditorSession::shapePreview()const{
-    if(!pendingShape_)return {};
+    if(!pendingShape_)return surfaceEdit_?std::vector<Point>{surfaceEdit_->paint.start,surfaceEdit_->paint.end}:std::vector<Point>{};
     if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
     if(pendingShape_->currentTransform)return transformOutline(*pendingShape_->selection,*pendingShape_->currentTransform);
     return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_==PaintTool::Surface?PaintTool::Line:paintTool_,pendingShape_->start,pendingShape_->end);
@@ -341,7 +385,7 @@ std::vector<Point> EditorSession::shapePreview()const{
 bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(strokeActive()||!canPaint()||viewport.empty()||x<viewport.x0||y<viewport.y0||x>=viewport.x1||y>=viewport.y1)return false;
     bool selecting=paintTool_==PaintTool::SelectRectangle||paintTool_==PaintTool::Lasso;
-    if(!selecting&&(!layerVisible()||(selection_&&!selection_->pixelCount())))return false;
+    if(!selecting&&(!layerVisible()||(!surfaceEdit_&&selection_&&!selection_->pixelCount())))return false;
     auto p=point(viewport,x,y,pressure);
     if(paintTool_==PaintTool::Eyedropper||paintTool_==PaintTool::Fill||paintTool_==PaintTool::MagicWand)return false;
     if(paintTool_==PaintTool::TransformMove)return beginTransformDrag(viewport,x,y);
@@ -349,7 +393,7 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};
-        if(paintTool_==PaintTool::Surface)pendingShape_->surface=surfaceStyle_;
+        if(paintTool_==PaintTool::Surface){pendingShape_->surface=surfaceStyle_;if(surfaceEdit_)pendingShape_->selection=surfaceEdit_->selection;}
         return true;
     }
     auto& target=layer();target.beginStroke(brush_,p,selection_,symmetry());strokeLayer_=&target;
@@ -456,8 +500,10 @@ void EditorSession::endStroke(){
             pendingShape_.reset();
         }else if(paintTool_==PaintTool::Surface){
             auto shape=std::move(*pendingShape_);pendingShape_.reset();
-            if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)>=.01f&&
-                engine_.edit(category_).paintSurface(channel_,*shape.surface,shape.start,shape.end,std::move(shape.selection)))markDirty();
+            if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)>=.01f){
+                if(surfaceEdit_){surfaceEdit_->paint.start=shape.start;surfaceEdit_->paint.end=shape.end;}
+                else if(engine_.edit(category_).paintSurface(channel_,*shape.surface,shape.start,shape.end,std::move(shape.selection)))markDirty();
+            }
         }else{
             auto points=shapePreview();
             Stroke stroke{pendingShape_->brush,std::move(points),{},pendingShape_->selection};stroke.symmetry=symmetry();layer().paint(std::move(stroke));pendingShape_.reset();markDirty();
@@ -465,7 +511,7 @@ void EditorSession::endStroke(){
     }else if(strokeLayer_){if(assist_.stabilization)strokeLayer_->appendPoint(lastRaw_);strokeLayer_->endStroke();strokeLayer_=nullptr;markDirty();}
 }
 void EditorSession::cancelStroke(){
-    pendingShape_.reset();lassoPath_.clear();
+    pendingShape_.reset();lassoPath_.clear();cancelSurfaceEdit();
     if(strokeLayer_){strokeLayer_->cancelStroke();strokeLayer_=nullptr;}
 }
 bool EditorSession::undo(){cancelStroke();if(!canPaint()||!canUndo())return false;bool result=layer().undo();if(result)markDirty();return result;}
@@ -578,6 +624,6 @@ Image EditorSession::eyeThumbnail(EyeSide side,int style,int size)const{
     return irisPreview(eyeColor(side),style,e.pupil,e.shine,size);
 }
 void EditorSession::setLayerOpacity(float value){cancelStroke();layer().setOpacity(value);markDirty();}
-void EditorSession::save(const std::filesystem::path& path){endStroke();engine_.saveProject(path);dirty_=false;}
+void EditorSession::save(const std::filesystem::path& path){endStroke();cancelSurfaceEdit();engine_.saveProject(path);dirty_=false;}
 ProjectLoadReport EditorSession::open(const std::filesystem::path& path){cancelStroke();auto report=engine_.loadProject(path);selection_.reset();dirty_=false;return report;}
 }

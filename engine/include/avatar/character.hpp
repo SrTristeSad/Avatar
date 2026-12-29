@@ -144,6 +144,7 @@ public:
     int canvasSize()const noexcept{return size_;}
     Image render();
     Image renderPreview(int size);
+    Image renderSurfacePreview(int size,Category category,Channel channel,const SurfaceDraft& draft);
     // Soft target for reclaimable caches; edited originals are never discarded.
     void setMemoryTarget(std::size_t bytes);
     std::size_t memoryTarget()const noexcept{return memoryTarget_;}
@@ -171,7 +172,7 @@ private:
         std::filesystem::path filename;
         bool operator<(const Key& other) const;
     };
-    struct Loaded { Piece piece; bool edited{false}; };
+    struct Loaded { Piece piece; bool edited{false}; bool maskReady{false}; };
     std::filesystem::path projectRoot_;
     Catalog catalog_;
     int size_;
@@ -183,6 +184,7 @@ private:
     Loaded& load(Category category);
     Loaded& load(Mode mode,Category category,int ordinal);
     Loaded& loadEditable(Mode mode,Category category,int ordinal);
+    void prepareEditable(Loaded& loaded,Mode mode,Category category,int ordinal);
     struct ShuffleBag {std::vector<int> remaining;int last{-1},theme{-1};};
     std::array<ShuffleBag,2> bags_;
     std::mt19937 rng_{std::random_device{}()};
@@ -225,6 +227,6 @@ private:
     RenderStats renderStats_;
     std::size_t pieceCacheBytes() const noexcept;
     void trimCache();
-    Image renderAtSize(int resolution);
+    Image renderAtSize(int resolution,Category draftCategory=Category::Body,Channel draftChannel=Channel::Drawing,const SurfaceDraft* draft=nullptr);
 };
 }

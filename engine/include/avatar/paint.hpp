@@ -11,6 +11,7 @@
 #include <string_view>
 #include <span>
 #include <vector>
+#include <utility>
 
 namespace avatar {
 
@@ -197,6 +198,7 @@ public:
     void beginDelta(std::size_t budget);
     std::optional<Delta> finishDelta();
     void applyDelta(const Delta& delta,bool forward);
+    TiledRaster sharedBlocks()const; // No flattened view or delta bookkeeping.
     std::size_t recordingBytes() const noexcept;
 private:
     struct Block {
@@ -217,6 +219,22 @@ private:
     void refreshFlatBlock(std::size_t index);
 };
 } // namespace detail
+
+// Immutable, sparse pre-operation raster for editing the last material.
+class SurfaceEditBase {
+    friend class Layer;
+    friend class Piece;
+    detail::TiledRaster raster_;
+    Rect bounds_;
+    std::uint64_t revision_;
+    SurfaceEditBase(detail::TiledRaster raster,Rect bounds,std::uint64_t revision):
+        raster_(std::move(raster)),bounds_(bounds),revision_(revision){}
+};
+struct SurfaceDraft {
+    SurfacePaint paint;
+    SelectionPtr selection;
+    const SurfaceEditBase* replacing{}; // Synchronous preview only.
+};
 
 struct HistoryStats {
     std::size_t cachedUndo{},cachedRedo{},replayedUndo{},replayedRedo{},cachedCancel{},replayedCancel{};
@@ -244,6 +262,9 @@ public:
     bool strokeActive() const noexcept {return active_.has_value();}
     bool undo();
     bool redo();
+    bool canEditLastSurface()const noexcept{return !active_&&visible_&&!history_.empty()&&history_.back().surface.has_value();}
+    std::optional<SurfaceEditBase> prepareSurfaceEdit()const;
+    bool replaceLastSurface(const SurfaceEditBase& base,SurfaceStyle style,Point start,Point end);
     bool transformSelection(SelectionPtr selection,SelectionTransform transform);
     SelectionPtr selectAlpha()const;
     bool eraseSelected(SelectionPtr selection);
@@ -319,6 +340,7 @@ public:
     Image renderOn(const Image& recolored) const;
     Image renderRegion(const Image& recolored,int x,int y) const;
     Image renderPreviewRegion(const Image& recolored,int x,int y,int width,int height) const;
+    Image renderSurfacePreviewRegion(const Image& recolored,int x,int y,int width,int height,Channel channel,const SurfaceDraft& draft) const;
     std::size_t editableMaskBytes()const noexcept{return editableMask_.size();}
 
     Rect sourceBounds() const noexcept {return sourceBounds_;}
@@ -329,6 +351,7 @@ public:
     std::array<std::uint64_t,6> renderStamp() const noexcept;
 private:
     Image fillReference(Channel channel)const;
+    Image renderSampledRegion(const Image& recolored,int x,int y,int width,int height,Channel channel,const SurfaceDraft* draft) const;
     Image source_;
     // Optional material coverage, 0 = protected, 255 = editable.
     std::vector<std::uint8_t> editableMask_;

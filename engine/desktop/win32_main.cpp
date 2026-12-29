@@ -35,7 +35,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap,SurfaceEdit,SurfaceApply,SurfaceCancel,SurfaceInstruction};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -292,13 +292,15 @@ struct App{
         label(28,12,464,308,L"Guias não aparecem na exportação.");
         combo(SurfaceModeBox,29,12,171,308);
         for(auto t:{L"Gradiente linear",L"Gradiente radial",L"Listras",L"Xadrez",L"Pontos",L"Repetir PNG"})item(SurfaceModeBox,t);
-        add(SurfacePreviewBox,29,12,205,308,52,L"STATIC",L"",SS_OWNERDRAW);
-        button(SurfaceColor1,29,12,262,150,L"Cor inicial");button(SurfaceColor2,29,170,262,150,L"Cor final");
-        slider(SurfaceAlpha1,29,298,L"Alfa da cor inicial",100);
-        slider(SurfaceAlpha2,29,344,L"Alfa da cor final",100);
-        slider(SurfaceOpacity,29,390,L"Opacidade da aplicação",100);
-        button(SurfaceImport,29,12,438,182,L"Importar padrão PNG…");button(SurfaceSwap,29,202,438,118,L"Inverter cores");
-        label(29,12,475,308,L"Arraste para definir direção e escala.");
+        add(SurfacePreviewBox,29,12,202,308,40,L"STATIC",L"",SS_OWNERDRAW);
+        button(SurfaceColor1,29,12,246,150,L"Cor inicial");button(SurfaceColor2,29,170,246,150,L"Cor final");
+        slider(SurfaceAlpha1,29,278,L"Alfa da cor inicial",100);
+        slider(SurfaceAlpha2,29,323,L"Alfa da cor final",100);
+        slider(SurfaceOpacity,29,368,L"Opacidade da aplicação",100);
+        button(SurfaceImport,29,12,414,182,L"Importar padrão PNG…");button(SurfaceSwap,29,202,414,118,L"Inverter cores");
+        button(SurfaceEdit,29,12,445,116,L"Editar última");
+        button(SurfaceApply,29,135,445,88,L"Aplicar");button(SurfaceCancel,29,230,445,90,L"Cancelar");
+        add(SurfaceInstruction,29,12,478,308,19,L"STATIC",L"Arraste: direção e escala.",SS_LEFT);
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -464,8 +466,9 @@ struct App{
         }
     }
     void syncHistory(){
-        EnableWindow(control(Undo),session->canPaint()&&session->canUndo());
-        EnableWindow(control(Redo),session->canPaint()&&session->canRedo());
+        EnableWindow(control(Undo),session->editingSurface()||(session->canPaint()&&session->canUndo()));
+        EnableWindow(control(Redo),!session->editingSurface()&&session->canPaint()&&session->canRedo());
+        syncSurfaceEditControls();
     }
     void resetTransformSettings(){
         auto sampling=transformSettings.sampling;transformSettings={};transformSettings.sampling=sampling;
@@ -528,6 +531,13 @@ struct App{
         slide(GuideStabilize,a.stabilization);check(GuideVertical,a.verticalSymmetry);check(GuideHorizontal,a.horizontalSymmetry);
         slide(GuideAxisX,int(std::lround(a.axisX*100)));slide(GuideAxisY,int(std::lround(a.axisY*100)));check(GuideVisible,a.showGuides);
     }
+    void syncSurfaceEditControls(){
+        bool editing=session->editingSurface();
+        EnableWindow(control(SurfaceEdit),!editing&&session->canEditLastSurface());
+        EnableWindow(control(SurfaceApply),editing&&!session->strokeActive());
+        EnableWindow(control(SurfaceCancel),editing);
+        setText(SurfaceInstruction,editing?L"Redesenhe o eixo e confirme em Aplicar.":L"Arraste: direção e escala.");
+    }
     void syncSurface(){
         const auto& style=session->surfaceStyle();
         choose(SurfaceModeBox,static_cast<int>(style.mode));
@@ -537,7 +547,8 @@ struct App{
         slide(SurfaceOpacity,static_cast<int>(std::lround(style.opacity*100)));
         bool colors=style.mode!=SurfaceMode::ImagePattern;
         for(int id:{SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceSwap})EnableWindow(control(id),colors);
-        if(tab==2&&paintPanel==9){surfacePreviewImage=surfacePreview(style,300,46);InvalidateRect(control(SurfacePreviewBox),nullptr,TRUE);}
+        if(tab==2&&paintPanel==9){surfacePreviewImage=surfacePreview(style,300,34);InvalidateRect(control(SurfacePreviewBox),nullptr,TRUE);}
+        syncSurfaceEditControls();
     }
     bool importSurface(){
         auto path=dialogFile(window,false,L"Imagem PNG (*.png)\0*.png\0\0",L"png");
@@ -611,10 +622,11 @@ struct App{
         if(transforming){resetTransformSettings();syncTransform();}
     }
     void cancelPaint(){
-        session->cancelStroke();resetTransformSettings();syncTransform();requestFrame();
+        session->cancelStroke();resetTransformSettings();syncTransform();syncSurface();requestFrame();
     }
     void inputFrame(){
         if(session->pendingSelectionTransform()){syncTransform();requestFrame();}
+        else if(session->editingSurface()||(session->shapeActive()&&session->paintTool()==PaintTool::Surface))requestFrame();
         else if(session->shapeActive())InvalidateRect(canvas,nullptr,FALSE);
         else requestFrame();
     }
@@ -625,9 +637,14 @@ struct App{
         auto& e=session->engine();int size=session->previewResolution(previewSize,adaptivePreview);
         auto t=displayedTransform();
         bool preview=t&&hasTransform(*t);
-        if(preview&&adaptivePreview)size=std::min(size,500);
+        bool surfaceDraft=tab==2&&session->pendingSurface().has_value();
+        if((preview&&adaptivePreview)||surfaceDraft)size=std::min(size,500);
         bool previewLimited=false;
         auto image=[&]{
+            if(surfaceDraft){
+                try{return session->renderSurfacePreview(size);}
+                catch(const std::length_error&){previewLimited=true;}
+            }
             if(preview){
                 try{return session->renderTransformPreview(size,*t);}
                 catch(const std::length_error&){previewLimited=true;}
@@ -636,7 +653,7 @@ struct App{
         }();
         frameSize=image.width();pixels.resize(image.pixels().size());
         auto softMask=session->selection();
-        bool showCoverage=tab==2&&!preview&&softMask&&softMask->hasCoverage();
+        bool showCoverage=tab==2&&!preview&&!surfaceDraft&&softMask&&softMask->hasCoverage();
         int native=e.canvasSize();
         for(int y=0;y<frameSize;++y)for(int x=0;x<frameSize;++x){
             auto p=image.at(x,y);unsigned checker=((x/std::max(1,frameSize/24)+y/std::max(1,frameSize/24))%2)?72:57;
@@ -652,6 +669,7 @@ struct App{
         if(!e.selected(Category::Body))message+=L"    |    Selecione uma pasta com assets";
         if(previewLimited)message+=L"    |    Prévia indisponível (limite da seleção)";
         else if(preview)message+=L"    |    Transformação ainda não aplicada";
+        else if(surfaceDraft)message+=L"    |    Material ainda não aplicado";
         if(session->dirty())message+=L"    |    Alterações não salvas";
         syncHistory();syncSelection();SetWindowTextW(status,message.c_str());InvalidateRect(canvas,nullptr,FALSE);
     }
@@ -731,8 +749,8 @@ struct App{
         auto t=displayedTransform();
         if(!t||!hasTransform(*t))drawSelection(dc,view);
         bool transformGuide=t.has_value();
-        if(session->shapeActive()||transformGuide){
-            auto path=session->shapeActive()?session->shapePreview():transformOutline(*session->selection(),*t);
+        if(session->shapeActive()||session->editingSurface()||transformGuide){
+            auto path=(session->shapeActive()||session->editingSurface())?session->shapePreview():transformOutline(*session->selection(),*t);
             std::vector<POINT> screen;screen.reserve(path.size());
             double scale=view.width()/static_cast<double>(session->engine().canvasSize());
             for(auto p:path)screen.push_back({view.x0+static_cast<LONG>(std::lround(p.x*scale)),view.y0+static_cast<LONG>(std::lround(p.y*scale))});
@@ -742,7 +760,11 @@ struct App{
                 HPEN pen=CreatePen(PS_DOT,1,RGB(127,210,255));
                 if(pen){
                     SelectObject(dc,pen);SelectObject(dc,GetStockObject(NULL_BRUSH));SetBkMode(dc,TRANSPARENT);
-                    if(screen.size()>1)Polyline(dc,screen.data(),static_cast<int>(screen.size()));
+                    if(screen.size()>1){
+                        Polyline(dc,screen.data(),static_cast<int>(screen.size()));
+                        if(session->paintTool()==PaintTool::Surface&&!transformGuide)for(auto p:{screen.front(),screen.back()})
+                            Ellipse(dc,p.x-4,p.y-4,p.x+5,p.y+5);
+                    }
                     else if(!screen.empty()){
                         auto p=screen.front();int radius=std::max(3,static_cast<int>(std::lround(session->brush().size*scale*.5)));
                         Ellipse(dc,p.x-radius,p.y-radius,p.x+radius+1,p.y+radius+1);
@@ -772,7 +794,7 @@ struct App{
     bool discard(){return !session->dirty()||MessageBoxW(window,L"Descartar alterações não salvas?",L"Avatar Studio",MB_YESNO|MB_ICONWARNING)==IDYES;}
     void saveProject(){
         auto path=project.empty()?dialogFile(window,true,L"Projeto Avatar (*.avatar)\0*.avatar\0\0",L"avatar"):project;
-        if(!path.empty()){session->save(path);resetTransformSettings();project=path;requestFrame();}
+        if(!path.empty()){session->save(path);resetTransformSettings();syncSurface();project=path;requestFrame();}
     }
     void handleCommand(int id,int notification){
         if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}
@@ -797,7 +819,7 @@ struct App{
                     auto style=session->surfaceStyle();style.mode=static_cast<SurfaceMode>(n);
                     if(style.mode==SurfaceMode::ImagePattern&&!style.image.get()){importSurface();}
                     else session->setSurfaceStyle(style);
-                    syncSurface();return;
+                    syncSurface();if(session->editingSurface())requestFrame();return;
                 }
                 case GuideModeBox:{auto a=session->drawingAssist();a.guide=static_cast<GuideMode>(n);session->setDrawingAssist(a);InvalidateRect(canvas,nullptr,FALSE);return;}
                 case PaintPanel:session->cancelStroke();paintPanel=n;resetTransformSettings();if(n==5)session->setPaintTool(PaintTool::TransformMove);else if(n==9)session->setPaintTool(PaintTool::Surface);layout();syncPaint();requestFrame();return;
@@ -822,13 +844,19 @@ struct App{
         }
         if(notification!=BN_CLICKED)return;
         switch(id){
+            case SurfaceEdit:
+                if(session->beginSurfaceEdit()){syncPaint();requestFrame();}else MessageBeep(MB_OK);return;
+            case SurfaceApply:
+                if(!session->applySurfaceEdit())MessageBeep(MB_OK);syncSurface();requestFrame();return;
+            case SurfaceCancel:
+                session->cancelSurfaceEdit();syncSurface();requestFrame();return;
             case SurfaceColor1:case SurfaceColor2:case SurfaceSwap:case SurfaceImport:{
-                if(id==SurfaceImport){importSurface();syncSurface();return;}
+                if(id==SurfaceImport){importSurface();syncSurface();if(session->editingSurface())requestFrame();return;}
                 auto style=session->surfaceStyle();
                 if(id==SurfaceSwap)std::swap(style.first,style.second);
                 else if(id==SurfaceColor1)colorDialog(window,style.first);
                 else colorDialog(window,style.second);
-                session->setSurfaceStyle(style);syncSurface();return;
+                session->setSurfaceStyle(style);syncSurface();if(session->editingSurface())requestFrame();return;
             }
             case GuideVertical:case GuideHorizontal:case GuideVisible:case GuideReset:{
                 auto a=session->drawingAssist();
@@ -938,8 +966,8 @@ struct App{
             case SelectionContiguous:case FillContiguous:session->fillOptions().contiguous=checked(id);check(FillContiguous,checked(id));check(SelectionContiguous,checked(id));return;
             case FillErase:session->fillOptions().erase=checked(id);return;
             case FillColor:case BrushColor:{auto p=session->brush().color;if(colorDialog(window,p))session->brush().color=p;syncPaint();return;}
-            case Undo:session->undo();resetTransformSettings();break;
-            case Redo:session->redo();resetTransformSettings();break;
+            case Undo:if(session->editingSurface())session->cancelSurfaceEdit();else session->undo();resetTransformSettings();syncSurface();break;
+            case Redo:if(!session->editingSurface())session->redo();resetTransformSettings();syncSurface();break;
             case Stamp:importBrush();syncPaint();return;
             default:return;
         }
@@ -955,7 +983,7 @@ struct App{
                 if(id==SurfaceAlpha1)style.first.a=static_cast<std::uint8_t>(std::lround(value*255));
                 else if(id==SurfaceAlpha2)style.second.a=static_cast<std::uint8_t>(std::lround(value*255));
                 else style.opacity=value;
-                session->setSurfaceStyle(style);syncSurface();return;
+                session->setSurfaceStyle(style);syncSurface();if(session->editingSurface())requestFrame();return;
             }
             case GuideStabilize:case GuideGrid:case GuideAxisX:case GuideAxisY:{
                 if(session->strokeActive()){session->cancelStroke();activePen=0;if(GetCapture()==canvas)ReleaseCapture();requestFrame();}

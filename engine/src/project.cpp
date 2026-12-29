@@ -208,7 +208,7 @@ Stroke readStroke(std::string_view s,bool legacy,Pixel legacyColor,float scale,i
         if(legacy||version<11)throw std::runtime_error("unexpected surface operation");
         auto h=split(s,',');if(h.size()!=15)throw std::runtime_error("invalid surface record");
         int mode=number<int>(h[1]),mask=number<int>(h[13]),image=number<int>(h[14]);
-        if(mode<0||mode>static_cast<int>(SurfaceMode::ImagePattern)||mask<0||image<0||
+        if(mode<0||mode>static_cast<int>(version>=12?SurfaceMode::Knit:SurfaceMode::ImagePattern)||mask<0||image<0||
            ((mode==static_cast<int>(SurfaceMode::ImagePattern))!=(image!=0)))
             throw std::runtime_error("invalid surface references");
         SurfaceStyle style{static_cast<SurfaceMode>(mode),pixel(h[2]),pixel(h[3]),number<float>(h[4])};
@@ -389,6 +389,66 @@ void EditorSession::loadBrushPreferences(const std::filesystem::path& path){
     cancelStroke();brush_=std::move(next);modifiedPresets_=std::move(saved);
     activePreset_=active;previousPaintPreset_=previous;imageBrush_=std::move(currentImage);imageDefault_=std::move(defaultImage);
 }
+void EditorSession::saveMaterialLibrary(const std::filesystem::path& path)const{
+    auto list=materials_;validateMaterials(list);
+    Records r;r["format"]="avatar-materials-1";r["count"]=value(list.size());
+    std::map<const Image*,int> ids;
+    for(std::size_t i=0;i<list.size();++i){
+        const auto& p=list[i];int imageId=0;
+        if(auto* image=p.style.image.get()){
+            auto [it,inserted]=ids.try_emplace(image,static_cast<int>(ids.size()+1));imageId=it->second;
+            if(inserted){
+                static_assert(sizeof(Pixel)==4);
+                std::string_view raw(reinterpret_cast<const char*>(image->data()),image->pixels().size()*sizeof(Pixel));
+                r["image."+value(imageId)]=value(image->width())+","+value(image->height())+","+encode(raw);
+            }
+        }
+        r["material."+value(i+1)]=encode(p.name)+","+value(static_cast<int>(p.style.mode))+","+value(p.style.first)+","+
+            value(p.style.second)+","+value(p.style.opacity)+","+value(p.geometry.length)+","+value(p.geometry.angle)+","+
+            value(p.geometry.precise)+","+value(imageId);
+    }
+    r["images"]=value(ids.size());saveRecords(path,r);
+}
+void EditorSession::loadMaterialLibrary(const std::filesystem::path& path){
+    const auto r=readRecords(path);
+    auto required=[&](const std::string& k)->const std::string&{
+        auto it=r.find(k);if(it==r.end())throw std::runtime_error("missing material library field");return it->second;
+    };
+    if(required("format")!="avatar-materials-1")throw std::runtime_error("unsupported material library");
+    int count=number<int>(required("count")),imageCount=number<int>(required("images"));
+    if(count<0||count>static_cast<int>(maxCustomMaterials)||imageCount<0||imageCount>count||
+       r.size()!=static_cast<std::size_t>(3+count+imageCount))throw std::runtime_error("invalid material library count");
+    std::map<int,BrushImage> images;std::size_t bytes=0;
+    for(int id=1;id<=imageCount;++id){
+        auto fields=split(required("image."+value(id)),',');
+        if(fields.size()!=3)throw std::runtime_error("invalid material PNG record");
+        int w=number<int>(fields[0]),h=number<int>(fields[1]);
+        if(w<1||h<1||w>BrushImage::maxDimension||h>BrushImage::maxDimension||fields[2].size()!=static_cast<std::size_t>(w)*h*8)
+            throw std::runtime_error("invalid material PNG dimensions");
+        bytes+=static_cast<std::size_t>(w)*h*sizeof(Pixel);
+        if(bytes>maxMaterialImageBytes)throw std::length_error("material PNG memory limit");
+        auto raw=decode(fields[2]);Image img(w,h);
+        for(std::size_t i=0;i<img.pixels().size();++i)img.data()[i]={
+            static_cast<std::uint8_t>(raw[i*4]),static_cast<std::uint8_t>(raw[i*4+1]),
+            static_cast<std::uint8_t>(raw[i*4+2]),static_cast<std::uint8_t>(raw[i*4+3])};
+        images.emplace(id,BrushImage(std::move(img)));
+    }
+    std::vector<SurfacePreset> next;next.reserve(count);std::map<int,bool> used;
+    for(int i=1;i<=count;++i){
+        auto h=split(required("material."+value(i)),',');if(h.size()!=9||h[0].size()>192)throw std::runtime_error("invalid material record");
+        int mode=number<int>(h[1]),imageId=number<int>(h[8]);
+        if(mode<0||mode>static_cast<int>(SurfaceMode::Knit)||imageId<0||
+            ((mode==static_cast<int>(SurfaceMode::ImagePattern))!=(imageId!=0)))throw std::runtime_error("invalid material image reference");
+        SurfaceStyle style{static_cast<SurfaceMode>(mode),pixel(h[2]),pixel(h[3]),number<float>(h[4])};
+        if(imageId){
+            auto found=images.find(imageId);if(found==images.end())throw std::runtime_error("missing material image");
+            style.image=found->second;used[imageId]=true;
+        }
+        next.push_back({decode(h[0]),std::move(style),{number<float>(h[5]),number<float>(h[6]),boolean(h[7])}});
+    }
+    if(used.size()!=images.size())throw std::runtime_error("unused material images");
+    validateMaterials(next);materials_=std::move(next);
+}
 void CharacterEngine::saveProject(const std::filesystem::path& destination)const{
     Records r;
     int formatVersion=3;r["activeMode"]=value(static_cast<int>(mode_));r["canvas"]=value(size_);
@@ -467,7 +527,9 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
             int s=0;for(const auto& stroke:layer.strokes()){
-                int requiredVersion=stroke.surface?11:stroke.symmetry?10:stroke.eraseSelection||(stroke.selection&&stroke.selection->hasCoverage())?9:
+                int requiredVersion=stroke.surface?
+                     (stroke.surface->style.mode>SurfaceMode::ImagePattern||stroke.surface->end.x<0||stroke.surface->end.y<0||
+                      stroke.surface->end.x>size_||stroke.surface->end.y>size_?12:11):stroke.symmetry?10:stroke.eraseSelection||(stroke.selection&&stroke.selection->hasCoverage())?9:
                     stroke.patch?8:stroke.transform&&stroke.transform->sampling==TransformSampling::Bilinear?7:
                     stroke.transform?6:stroke.selection?5:!stroke.fill.empty()?4:3;
                 formatVersion=std::max(formatVersion,requiredVersion);
@@ -487,8 +549,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10"||*format=="avatar-native-11")){
-        const int version=*format=="avatar-native-11"?11:*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10"||*format=="avatar-native-11"||*format=="avatar-native-12")){
+        const int version=*format=="avatar-native-12"?12:*format=="avatar-native-11"?11:*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -608,7 +670,13 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
                 int expected=1;
-                for(const auto& [n,text]:records.strokes){if(n!=expected++)throw std::runtime_error("missing stroke index");layer.paint(readStroke(text,false,{},1,version,&images,&selections,&patches));}
+                for(const auto& [n,text]:records.strokes){
+                    if(n!=expected++)throw std::runtime_error("missing stroke index");
+                    auto stroke=readStroke(text,false,{},1,version,&images,&selections,&patches);
+                    if(version<12&&stroke.surface&&(stroke.surface->end.x<0||stroke.surface->end.y<0||stroke.surface->end.x>size_||stroke.surface->end.y>size_))
+                        throw std::runtime_error("surface axis outside legacy canvas");
+                    layer.paint(std::move(stroke));
+                }
             }
         }
     }else{

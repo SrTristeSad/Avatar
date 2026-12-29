@@ -13,6 +13,9 @@
 #include <filesystem>
 #include <memory>
 #include <limits>
+#include <iomanip>
+#include <sstream>
+#include <locale>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,7 +38,7 @@ enum Id:int {Root=100,Open,Save,Export,ModeBox,Background,TabParts,TabEffects,Ta
     TextureTarget,EffectTargetBox,TextureScale,FinishShadow,FinishRim,FinishLine,LineMode,LineTolerance,LineEyes,LineMouth,LineColor,
     PaintCategoryBox,PaintPanel,BrushPreviewBox,BrushReset,QuickEraser,ImportMode,
     BrushSpacing,BrushAspect,PressureCurveBox,SizePressure,FlowPressure,BrushTextureBox,BrushTextureAmount,
-    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap,SurfaceEdit,SurfaceApply,SurfaceCancel,SurfaceInstruction};
+    LayerBlur,LayerVisible,AdaptivePreview,SaveBrushPrefs,LoadBrushPrefs,PaintToolBox,FillColor,FillTolerance,FillOpacity,FillContiguous,FillErase,SelectionModeBox,SelectionTolerance,SelectionContiguous,SelectAllBtn,InvertSelectionBtn,ClearSelectionBtn,SelectionInfo,TransformAngle,TransformScaleX,TransformScaleY,TransformApply,TransformReset,TransformInfo,TransformSamplingBox,CancelTransform,RefinePanelBtn,RefineRadius,RefineRadiusInfo,SelectGrow,SelectShrink,SelectSmooth,CopyPaint,PastePaint,ClipboardInfo,AlphaPanelBtn,SelectAlpha,FeatherRadius,FeatherRadiusInfo,SelectFeather,CutPaint,DeletePaint,GuideModeBox,GuideGrid,GuideStabilize,GuideVertical,GuideHorizontal,GuideAxisX,GuideAxisY,GuideVisible,GuideReset,SurfaceModeBox,SurfacePreviewBox,SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceOpacity,SurfaceImport,SurfaceSwap,SurfaceEdit,SurfaceApply,SurfaceCancel,SurfaceInstruction,MaterialPresetBox,MaterialName,MaterialSave,MaterialRemove,MaterialPreviewBox,MaterialPrecise,MaterialLength,MaterialAngle,MaterialSet,MaterialImport,MaterialExport,MaterialEdit,MaterialApply,MaterialCancel,MaterialInfo};
 constexpr std::array<const wchar_t*,14> categoryNames={L"Corpo",L"Cabelo de trás",L"Cabelo da frente",
     L"Cabelo completo",L"Olhos",L"Sobrancelhas",L"Boca",L"Nariz",L"Roupa completa",
     L"Roupa superior",L"Roupa inferior",L"Acessórios",L"Meias",L"Calçados"};
@@ -46,6 +49,24 @@ std::wstring wide(std::string_view value){
     std::wstring out(static_cast<std::size_t>(n),L' ');
     MultiByteToWideChar(CP_UTF8,0,value.data(),static_cast<int>(value.size()),out.data(),n);
     return out;
+}
+std::string utf8(std::wstring_view value){
+    if(value.empty())return {};
+    int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);
+    if(n<=0)throw std::invalid_argument("invalid material name");
+    std::string out(static_cast<std::size_t>(n),' ');
+    WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),out.data(),n,nullptr,nullptr);
+    return out;
+}
+std::wstring decimal(float value){
+    std::wostringstream out;out.imbue(std::locale::classic());out<<std::fixed<<std::setprecision(2)<<value;return out.str();
+}
+float parseDecimal(std::wstring text){
+    std::replace(text.begin(),text.end(),L',',L'.');
+    std::wistringstream in(text);in.imbue(std::locale::classic());float result{};
+    if(!(in>>result)||!std::isfinite(result))throw std::invalid_argument("invalid numeric value");
+    in>>std::ws;if(!in.eof())throw std::invalid_argument("invalid numeric value");
+    return result;
 }
 std::wstring hex(Pixel p){
     constexpr wchar_t digits[]=L"0123456789ABCDEF";
@@ -103,8 +124,8 @@ struct App{
     EyeSide eyeSide{EyeSide::Left};
     std::array<std::optional<Image>,5> shapeThumbs;
     std::array<std::optional<Image>,8> irisThumbs;
-    std::filesystem::path root,project,brushPrefsPath;
-    bool autoBrushPrefs{true};
+    std::filesystem::path root,project,brushPrefsPath,materialPrefsPath;
+    bool autoBrushPrefs{true},autoMaterialPrefs{true};
     void loadLocalBrushPrefs(){
         try{if(!brushPrefsPath.empty()&&std::filesystem::exists(brushPrefsPath))session->loadBrushPreferences(brushPrefsPath);}
         catch(const std::exception& e){autoBrushPrefs=false;MessageBoxW(window,wide(e.what()).c_str(),L"Preferências de pincel preservadas (arquivo inválido)",MB_OK|MB_ICONWARNING);}
@@ -114,12 +135,21 @@ struct App{
         std::filesystem::create_directories(brushPrefsPath.parent_path());
         session->saveBrushPreferences(brushPrefsPath);
     }
+    void loadLocalMaterialPrefs(){
+        try{if(!materialPrefsPath.empty()&&std::filesystem::exists(materialPrefsPath))session->loadMaterialLibrary(materialPrefsPath);}
+        catch(const std::exception& e){autoMaterialPrefs=false;MessageBoxW(window,wide(e.what()).c_str(),L"Biblioteca de materiais preservada (arquivo inválido)",MB_OK|MB_ICONWARNING);}
+    }
+    void saveLocalMaterialPrefs(){
+        if(materialPrefsPath.empty()||!autoMaterialPrefs)return;
+        std::filesystem::create_directories(materialPrefsPath.parent_path());
+        session->saveMaterialLibrary(materialPrefsPath);
+    }
     explicit App(HINSTANCE h,std::filesystem::path initial):instance(h),root(std::move(initial)){
         session=std::make_unique<EditorSession>(root);
         wchar_t local[MAX_PATH]{};
         if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,local))){
             brushPrefsPath=std::filesystem::path(local)/L"AvatarStudio"/L"brushes.avbrush";
-            loadLocalBrushPrefs();
+            loadLocalBrushPrefs();materialPrefsPath=brushPrefsPath.parent_path()/L"materials.avmaterial";loadLocalMaterialPrefs();
         }
         bgBrush=CreateSolidBrush(background);panelBrush=CreateSolidBrush(panel);
         font=static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
@@ -142,6 +172,14 @@ struct App{
     void check(int id,bool v){SendMessageW(control(id),BM_SETCHECK,v?BST_CHECKED:BST_UNCHECKED,0);}
     bool checked(int id)const{return SendMessageW(control(id),BM_GETCHECK,0,0)==BST_CHECKED;}
     void setText(int id,const std::wstring& text){SetWindowTextW(control(id),text.c_str());}
+    std::wstring getText(int id)const{
+        int length=GetWindowTextLengthW(control(id));std::wstring result(static_cast<std::size_t>(length)+1,L'\0');
+        GetWindowTextW(control(id),result.data(),length+1);result.resize(length);return result;
+    }
+    void editField(int id,int group,int x,int y,int w,int limit){
+        auto h=add(id,group,x,y,w,26,L"EDIT",L"",WS_BORDER|ES_AUTOHSCROLL|WS_TABSTOP);
+        SendMessageW(h,EM_SETLIMITTEXT,limit,0);
+    }
     void slider(int id,int group,int y,const wchar_t* name,int max){
         label(group,12,y,300,name);
         auto h=add(id,group,12,y+18,303,27,TRACKBAR_CLASSW,L"",TBS_NOTICKS|WS_TABSTOP);
@@ -210,7 +248,7 @@ struct App{
         combo(PaintCategoryBox,2,12,69,308);for(auto t:categoryNames)item(PaintCategoryBox,t);
         combo(ChannelBox,2,12,103,308);for(auto t:{L"Desenho",L"Textura",L"Sombra",L"Luz"})item(ChannelBox,t);
         combo(PaintToolBox,2,12,137,148);for(auto t:{L"Pincel livre",L"Linha",L"Retângulo",L"Elipse",L"Estampa única",L"Conta-gotas",L"Balde",L"Seleção retangular",L"Varinha mágica",L"Laço",L"Mover seleção",L"Gradiente / padrão"})item(PaintToolBox,t);
-        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte",L"Guias / simetria",L"Gradiente / padrão"})item(PaintPanel,t);choose(PaintPanel,0);
+        combo(PaintPanel,2,168,137,152);for(auto t:{L"Pincéis",L"Dinâmica do pincel",L"Camada",L"Preenchimento",L"Seleção",L"Transformar",L"Refinar / copiar",L"Alfa / recorte",L"Guias / simetria",L"Gradiente / padrão",L"Materiais / precisão"})item(PaintPanel,t);choose(PaintPanel,0);
         combo(PresetBox,20,12,171,308);
         for(auto preset:brushPresets())item(PresetBox,wide(preset.label).c_str());item(PresetBox,L"Pincel PNG importado");
         add(BrushPreviewBox,20,12,204,308,57,L"STATIC",L"",SS_OWNERDRAW);
@@ -291,7 +329,7 @@ struct App{
         button(GuideReset,28,170,428,150,L"Restaurar guias");
         label(28,12,464,308,L"Guias não aparecem na exportação.");
         combo(SurfaceModeBox,29,12,171,308);
-        for(auto t:{L"Gradiente linear",L"Gradiente radial",L"Listras",L"Xadrez",L"Pontos",L"Repetir PNG"})item(SurfaceModeBox,t);
+        for(auto t:{L"Gradiente linear",L"Gradiente radial",L"Listras",L"Xadrez",L"Pontos",L"Repetir PNG",L"Trama de tecido",L"Sarja diagonal",L"Malha de tricô"})item(SurfaceModeBox,t);
         add(SurfacePreviewBox,29,12,202,308,40,L"STATIC",L"",SS_OWNERDRAW);
         button(SurfaceColor1,29,12,246,150,L"Cor inicial");button(SurfaceColor2,29,170,246,150,L"Cor final");
         slider(SurfaceAlpha1,29,278,L"Alfa da cor inicial",100);
@@ -301,6 +339,18 @@ struct App{
         button(SurfaceEdit,29,12,445,116,L"Editar última");
         button(SurfaceApply,29,135,445,88,L"Aplicar");button(SurfaceCancel,29,230,445,90,L"Cancelar");
         add(SurfaceInstruction,29,12,478,308,19,L"STATIC",L"Arraste: direção e escala.",SS_LEFT);
+        combo(MaterialPresetBox,30,12,171,308);
+        editField(MaterialName,30,12,205,308,96);
+        button(MaterialSave,30,12,235,150,L"Salvar material");button(MaterialRemove,30,170,235,150,L"Excluir material");
+        add(MaterialPreviewBox,30,12,270,308,40,L"STATIC",L"",SS_OWNERDRAW);
+        button(MaterialPrecise,30,12,316,308,L"Fixar escala e ângulo ao desenhar",BS_AUTOCHECKBOX);
+        label(30,12,349,146,L"Escala / comprimento (px)");label(30,155,349,110,L"Ângulo (°)");
+        editField(MaterialLength,30,12,370,132,16);editField(MaterialAngle,30,155,370,82,16);
+        button(MaterialSet,30,245,369,75,L"Definir");
+        button(MaterialImport,30,12,408,150,L"Importar biblioteca…");button(MaterialExport,30,170,408,150,L"Exportar biblioteca…");
+        button(MaterialEdit,30,12,443,116,L"Editar última");button(MaterialApply,30,135,443,88,L"Aplicar");button(MaterialCancel,30,230,443,90,L"Cancelar");
+        add(MaterialInfo,30,12,478,308,19,L"STATIC",L"Biblioteca pessoal e materiais prontos.",SS_LEFT);
+        refreshMaterialList();
         button(Undo,2,12,505,150,L"Desfazer");button(Redo,2,170,505,150,L"Refazer");
         sync();layout();requestFrame();
     }
@@ -374,7 +424,7 @@ struct App{
     }
     bool drawGallery(const DRAWITEMSTRUCT& draw){
         int id=static_cast<int>(draw.CtlID),ordinal=0;
-        if(id==SurfacePreviewBox){
+        if(id==SurfacePreviewBox||id==MaterialPreviewBox){
             RECT r=draw.rcItem;FillRect(draw.hDC,&r,panelBrush);InflateRect(&r,-3,-3);
             if(surfacePreviewImage)drawImage(draw.hDC,*surfacePreviewImage,r,true);
             return true;
@@ -531,11 +581,26 @@ struct App{
         slide(GuideStabilize,a.stabilization);check(GuideVertical,a.verticalSymmetry);check(GuideHorizontal,a.horizontalSymmetry);
         slide(GuideAxisX,int(std::lround(a.axisX*100)));slide(GuideAxisY,int(std::lround(a.axisY*100)));check(GuideVisible,a.showGuides);
     }
+    void refreshMaterialList(int choice=0){
+        SendMessageW(control(MaterialPresetBox),CB_RESETCONTENT,0,0);item(MaterialPresetBox,L"Escolha um material…");
+        for(const auto& p:builtInSurfacePresets())item(MaterialPresetBox,(L"Pronto: "+wide(p.name)).c_str());
+        for(const auto& p:session->customMaterials())item(MaterialPresetBox,(L"Meu: "+wide(p.name)).c_str());
+        choose(MaterialPresetBox,std::clamp(choice,0,static_cast<int>(builtInSurfacePresets().size()+session->customMaterials().size())));
+        syncMaterialRemove();
+    }
+    void syncMaterialRemove(){
+        EnableWindow(control(MaterialRemove),selected(MaterialPresetBox)>static_cast<int>(builtInSurfacePresets().size()));
+    }
+    void syncMaterialGeometry(){
+        auto g=session->surfaceGeometry();check(MaterialPrecise,g.precise);
+        setText(MaterialLength,decimal(g.length));setText(MaterialAngle,decimal(g.angle));
+    }
     void syncSurfaceEditControls(){
         bool editing=session->editingSurface();
-        EnableWindow(control(SurfaceEdit),!editing&&session->canEditLastSurface());
-        EnableWindow(control(SurfaceApply),editing&&!session->strokeActive());
-        EnableWindow(control(SurfaceCancel),editing);
+        for(int id:{SurfaceEdit,MaterialEdit})EnableWindow(control(id),!editing&&session->canEditLastSurface());
+        for(int id:{SurfaceApply,MaterialApply})EnableWindow(control(id),editing&&!session->strokeActive());
+        for(int id:{SurfaceCancel,MaterialCancel})EnableWindow(control(id),editing);
+        setText(MaterialInfo,editing?L"Edite os valores e confirme em Aplicar.":L"Biblioteca pessoal e materiais prontos.");
         setText(SurfaceInstruction,editing?L"Redesenhe o eixo e confirme em Aplicar.":L"Arraste: direção e escala.");
     }
     void syncSurface(){
@@ -547,8 +612,10 @@ struct App{
         slide(SurfaceOpacity,static_cast<int>(std::lround(style.opacity*100)));
         bool colors=style.mode!=SurfaceMode::ImagePattern;
         for(int id:{SurfaceColor1,SurfaceColor2,SurfaceAlpha1,SurfaceAlpha2,SurfaceSwap})EnableWindow(control(id),colors);
-        if(tab==2&&paintPanel==9){surfacePreviewImage=surfacePreview(style,300,34);InvalidateRect(control(SurfacePreviewBox),nullptr,TRUE);}
-        syncSurfaceEditControls();
+        if(tab==2&&(paintPanel==9||paintPanel==10)){
+            surfacePreviewImage=surfacePreview(style,300,34);InvalidateRect(control(SurfacePreviewBox),nullptr,TRUE);InvalidateRect(control(MaterialPreviewBox),nullptr,TRUE);
+        }
+        syncMaterialGeometry();syncSurfaceEditControls();
     }
     bool importSurface(){
         auto path=dialogFile(window,false,L"Imagem PNG (*.png)\0*.png\0\0",L"png");
@@ -620,6 +687,7 @@ struct App{
         bool transforming=session->pendingSelectionTransform().has_value();
         session->endStroke();
         if(transforming){resetTransformSettings();syncTransform();}
+        if(session->paintTool()==PaintTool::Surface)syncMaterialGeometry();
     }
     void cancelPaint(){
         session->cancelStroke();resetTransformSettings();syncTransform();syncSurface();requestFrame();
@@ -812,9 +880,17 @@ struct App{
                     if(session->paintTool()==PaintTool::Fill)paintPanel=3;
                     else if(session->paintTool()==PaintTool::SelectRectangle||session->paintTool()==PaintTool::MagicWand||session->paintTool()==PaintTool::Lasso)paintPanel=4;
                     else if(session->paintTool()==PaintTool::TransformMove)paintPanel=5;
-                    else if(session->paintTool()==PaintTool::Surface)paintPanel=9;
+                    else if(session->paintTool()==PaintTool::Surface){if(paintPanel!=10)paintPanel=9;}
                     else if(paintPanel>=3&&paintPanel!=8)paintPanel=0;
                     resetTransformSettings();choose(PaintPanel,paintPanel);layout();syncPaint();requestFrame();return;
+                case MaterialPresetBox:{
+                    if(n>0){
+                        auto built=builtInSurfacePresets();const auto index=static_cast<std::size_t>(n-1);
+                        auto preset=index<built.size()?built[index]:session->customMaterials().at(index-built.size());
+                        session->useMaterialPreset(index);setText(MaterialName,wide(preset.name));syncPaint();requestFrame();
+                    }
+                    syncMaterialRemove();return;
+                }
                 case SurfaceModeBox:{
                     auto style=session->surfaceStyle();style.mode=static_cast<SurfaceMode>(n);
                     if(style.mode==SurfaceMode::ImagePattern&&!style.image.get()){importSurface();}
@@ -822,7 +898,13 @@ struct App{
                     syncSurface();if(session->editingSurface())requestFrame();return;
                 }
                 case GuideModeBox:{auto a=session->drawingAssist();a.guide=static_cast<GuideMode>(n);session->setDrawingAssist(a);InvalidateRect(canvas,nullptr,FALSE);return;}
-                case PaintPanel:session->cancelStroke();paintPanel=n;resetTransformSettings();if(n==5)session->setPaintTool(PaintTool::TransformMove);else if(n==9)session->setPaintTool(PaintTool::Surface);layout();syncPaint();requestFrame();return;
+                case PaintPanel:{
+                    bool keepMaterial=(n==9||n==10)&&(paintPanel==9||paintPanel==10)&&session->paintTool()==PaintTool::Surface;
+                    if(!keepMaterial)session->cancelStroke();
+                    paintPanel=n;resetTransformSettings();if(n==5)session->setPaintTool(PaintTool::TransformMove);
+                    else if((n==9||n==10)&&session->paintTool()!=PaintTool::Surface)session->setPaintTool(PaintTool::Surface);
+                    layout();syncPaint();requestFrame();return;
+                }
                 case TransformSamplingBox:transformSettings.sampling=n==0?TransformSampling::Bilinear:TransformSampling::Nearest;requestFrame();return;
                 case SelectionModeBox:session->setSelectionMode(static_cast<SelectionMode>(n));return;
                 case PresetBox:
@@ -844,11 +926,42 @@ struct App{
         }
         if(notification!=BN_CLICKED)return;
         switch(id){
-            case SurfaceEdit:
+            case MaterialSave:{
+                auto name=utf8(getText(MaterialName));
+                const auto& all=session->customMaterials();
+                if(std::any_of(all.begin(),all.end(),[&](const auto& p){return p.name==name;})&&
+                   MessageBoxW(window,L"Substituir o material personalizado com este nome?",L"Materiais",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
+                auto index=session->saveCustomMaterial(std::move(name));
+                refreshMaterialList(static_cast<int>(1+builtInSurfacePresets().size()+index));saveLocalMaterialPrefs();return;
+            }
+            case MaterialRemove:{
+                int index=selected(MaterialPresetBox)-1-static_cast<int>(builtInSurfacePresets().size());
+                if(index>=0&&MessageBoxW(window,L"Excluir este material da biblioteca? Os projetos não serão alterados.",L"Materiais",MB_YESNO|MB_ICONQUESTION)==IDYES){
+                    session->removeCustomMaterial(static_cast<std::size_t>(index));refreshMaterialList();setText(MaterialName,L"");saveLocalMaterialPrefs();
+                }return;
+            }
+            case MaterialPrecise:{
+                auto g=session->surfaceGeometry();g.precise=checked(MaterialPrecise);session->setSurfaceGeometry(g);syncMaterialGeometry();requestFrame();return;
+            }
+            case MaterialSet:{
+                auto g=session->surfaceGeometry();g.length=parseDecimal(getText(MaterialLength));g.angle=parseDecimal(getText(MaterialAngle));
+                g.precise=checked(MaterialPrecise);session->setSurfaceGeometry(g);syncMaterialGeometry();requestFrame();return;
+            }
+            case MaterialImport:{
+                auto path=dialogFile(window,false,L"Biblioteca Avatar (*.avmaterial)\0*.avmaterial\0\0",L"avmaterial");
+                if(path.empty())return;
+                if(!session->customMaterials().empty()&&MessageBoxW(window,L"Substituir sua biblioteca personalizada pela importada?",L"Materiais",MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
+                session->loadMaterialLibrary(path);autoMaterialPrefs=true;refreshMaterialList();setText(MaterialName,L"");saveLocalMaterialPrefs();return;
+            }
+            case MaterialExport:{
+                auto path=dialogFile(window,true,L"Biblioteca Avatar (*.avmaterial)\0*.avmaterial\0\0",L"avmaterial");
+                if(!path.empty())session->saveMaterialLibrary(path);return;
+            }
+            case MaterialEdit:case SurfaceEdit:
                 if(session->beginSurfaceEdit()){syncPaint();requestFrame();}else MessageBeep(MB_OK);return;
-            case SurfaceApply:
+            case MaterialApply:case SurfaceApply:
                 if(!session->applySurfaceEdit())MessageBeep(MB_OK);syncSurface();requestFrame();return;
-            case SurfaceCancel:
+            case MaterialCancel:case SurfaceCancel:
                 session->cancelSurfaceEdit();syncSurface();requestFrame();return;
             case SurfaceColor1:case SurfaceColor2:case SurfaceSwap:case SurfaceImport:{
                 if(id==SurfaceImport){importSurface();syncSurface();if(session->editingSurface())requestFrame();return;}
@@ -908,8 +1021,8 @@ struct App{
             case LayerVisible:if(session->canPaint()){session->setLayerVisible(checked(id));syncPaint();}break;
             case Root:{
                 if(!discard())return;auto dir=chooseRoot(window);if(dir.empty())return;
-                auto replacement=std::make_unique<EditorSession>(dir);replacement->copyBrushPreferencesFrom(*session);
-                session=std::move(replacement);root=dir;project.clear();view.reset();sync();break;
+                auto replacement=std::make_unique<EditorSession>(dir);replacement->copyBrushPreferencesFrom(*session);replacement->copyMaterialLibraryFrom(*session);
+                session=std::move(replacement);refreshMaterialList();root=dir;project.clear();view.reset();sync();break;
             }
             case Open:{
                 if(!discard())return;auto path=dialogFile(window,false,L"Projetos Avatar (*.avatar;*.txt)\0*.avatar;*.txt\0\0",L"avatar");
@@ -1154,6 +1267,7 @@ LRESULT CALLBACK MainProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 app->session->endStroke();
                 if(app->discard()){
                     try{app->saveLocalBrushPrefs();}catch(const std::exception& e){app->error(e);}
+                    try{app->saveLocalMaterialPrefs();}catch(const std::exception& e){app->error(e);}
                     app->closing=true;DestroyWindow(hwnd);
                 }return 0;
             case WM_DESTROY:KillTimer(hwnd,1);PostQuitMessage(0);return 0;
@@ -1188,7 +1302,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         HACCEL shortcuts=CreateAcceleratorTableW(bindings,static_cast<int>(std::size(bindings)));
         MSG msg{};BOOL result;
         while((result=GetMessageW(&msg,nullptr,0,0))>0){
-            if(!shortcuts||!TranslateAcceleratorW(hwnd,shortcuts,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+            HWND focus=GetFocus();
+            bool editFocus=focus==app.control(MaterialName)||focus==app.control(MaterialLength)||focus==app.control(MaterialAngle);
+            bool textKey=editFocus&&msg.message==WM_KEYDOWN&&(msg.wParam==VK_DELETE||
+                ((GetKeyState(VK_CONTROL)&0x8000)&&(msg.wParam=='A'||msg.wParam=='Z'||msg.wParam=='Y'||msg.wParam=='C'||msg.wParam=='V'||msg.wParam=='X')));
+            if(textKey||!shortcuts||!TranslateAcceleratorW(hwnd,shortcuts,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
         }
         if(shortcuts)DestroyAcceleratorTable(shortcuts);
         code=result<0?1:static_cast<int>(msg.wParam);

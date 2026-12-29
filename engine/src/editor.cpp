@@ -288,7 +288,7 @@ void EditorSession::setPaintTool(PaintTool tool){
     cancelStroke();paintTool_=tool;
 }
 void EditorSession::setSurfaceStyle(SurfaceStyle style){
-    if(style.mode<SurfaceMode::Linear||style.mode>SurfaceMode::ImagePattern||!std::isfinite(style.opacity)||
+    if(style.mode<SurfaceMode::Linear||style.mode>SurfaceMode::Knit||!std::isfinite(style.opacity)||
        (style.mode==SurfaceMode::ImagePattern&&!style.image.get()))
         throw std::invalid_argument("invalid surface style");
     style.opacity=std::clamp(style.opacity,0.f,1.f);
@@ -296,6 +296,76 @@ void EditorSession::setSurfaceStyle(SurfaceStyle style){
     else cancelStroke();
     surfaceStyle_=std::move(style);
 }
+std::span<const SurfacePreset> builtInSurfacePresets(){
+    static const std::array<SurfacePreset,8> presets{{
+        {"Sombra suave",{SurfaceMode::Linear,{45,35,55,210},{45,35,55,0},.8f},{120,90,true}},
+        {"Luz radial",{SurfaceMode::Radial,{255,240,210,230},{255,240,210,0},.65f},{100,0,true}},
+        {"Listras clássicas",{SurfaceMode::Stripes,{40,50,85,255},{235,225,210,255},.9f},{48,0,true}},
+        {"Xadrez",{SurfaceMode::Checker,{80,35,45,255},{220,195,160,255},.85f},{24,0,true}},
+        {"Poá",{SurfaceMode::Dots,{255,240,210,255},{110,50,75,255},.9f},{32,0,true}},
+        {"Algodão tramado",{SurfaceMode::Woven,{110,94,80,200},{220,202,180,190},.45f},{8,0,true}},
+        {"Sarja / jeans",{SurfaceMode::Twill,{30,55,100,220},{110,150,195,210},.55f},{9,0,true}},
+        {"Malha de tricô",{SurfaceMode::Knit,{200,170,130,255},{95,65,50,220},.7f},{20,0,true}}
+    }};
+    return presets;
+}
+void EditorSession::setSurfaceGeometry(SurfaceGeometry value){
+    value=normalizeSurfaceGeometry(value);
+    if(surfaceEdit_){
+        pendingShape_.reset();
+        if(value.length!=surfaceGeometry_.length||value.angle!=surfaceGeometry_.angle)
+            surfaceEdit_->paint.end=surfaceEndpoint(surfaceEdit_->paint.start,value);
+    }else cancelStroke();
+    surfaceGeometry_=value;
+}
+namespace {
+bool validMaterialName(std::string_view name){
+    if(name.empty()||name.size()>96||name.front()==' '||name.back()==' ')return false;
+    // Valid UTF-8 scalar values, excluding ASCII controls; names stay portable across Win32 and Linux.
+    for(std::size_t i=0;i<name.size();){
+        unsigned char lead=static_cast<unsigned char>(name[i++]);
+        if(lead<0x80){if(lead<32||lead==127)return false;continue;}
+        int extra=lead>=0xc2&&lead<=0xdf?1:lead>=0xe0&&lead<=0xef?2:lead>=0xf0&&lead<=0xf4?3:0;
+        if(!extra||i+extra>name.size())return false;
+        unsigned cp=lead&((1u<<(6-extra))-1);
+        for(int n=0;n<extra;++n){unsigned char c=static_cast<unsigned char>(name[i++]);if((c&0xc0)!=0x80)return false;cp=(cp<<6)|(c&63);}
+        if(cp<(extra==1?0x80u:extra==2?0x800u:0x10000u)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return false;
+    }
+    return true;
+}
+}
+void EditorSession::validateMaterials(std::vector<SurfacePreset>& list){
+    if(list.size()>maxCustomMaterials)throw std::length_error("material library has too many presets");
+    std::vector<const Image*> images;std::size_t bytes=0;
+    for(auto it=list.begin();it!=list.end();++it){
+        if(!validMaterialName(it->name)||std::any_of(list.begin(),it,[&](const auto& p){return p.name==it->name;}))
+            throw std::invalid_argument("invalid or duplicate material name");
+        it->style=normalizeSurfaceStyle(it->style);it->geometry=normalizeSurfaceGeometry(it->geometry);
+        auto* image=it->style.image.get();
+        if(image&&std::find(images.begin(),images.end(),image)==images.end()){
+            images.push_back(image);bytes+=image->pixels().size()*sizeof(Pixel);
+            if(bytes>maxMaterialImageBytes)throw std::length_error("material library PNG memory limit");
+        }
+    }
+}
+void EditorSession::useMaterialPreset(std::size_t index){
+    auto built=builtInSurfacePresets();auto preset=index<built.size()?built[index]:materials_.at(index-built.size());
+    if(paintTool_!=PaintTool::Surface)setPaintTool(PaintTool::Surface);
+    setSurfaceStyle(preset.style);setSurfaceGeometry(preset.geometry);
+}
+std::size_t EditorSession::saveCustomMaterial(std::string name){
+    auto next=materials_;
+    auto found=std::find_if(next.begin(),next.end(),[&](const auto& p){return p.name==name;});
+    auto index=static_cast<std::size_t>(found-next.begin());
+    SurfacePreset preset{std::move(name),surfaceStyle_,surfaceGeometry_};
+    if(found==next.end())next.push_back(std::move(preset));else *found=std::move(preset);
+    validateMaterials(next);materials_=std::move(next);return index;
+}
+bool EditorSession::removeCustomMaterial(std::size_t index){
+    if(index>=materials_.size())return false;
+    materials_.erase(materials_.begin()+index);return true;
+}
+void EditorSession::copyMaterialLibraryFrom(const EditorSession& other){materials_=other.materials_;surfaceStyle_=other.surfaceStyle_;surfaceGeometry_=other.surfaceGeometry_;}
 void EditorSession::importSurfaceImage(const std::filesystem::path& png){
     auto style=surfaceStyle_;style.image=BrushImage(loadPng(png,BrushImage::maxDimension));style.mode=SurfaceMode::ImagePattern;
     setSurfaceStyle(std::move(style));
@@ -307,12 +377,12 @@ bool EditorSession::beginSurfaceEdit(){
     cancelStroke();if(!canEditLastSurface())return false;
     const auto* l=existingLayer();auto base=l->prepareSurfaceEdit();if(!base)return false;
     const auto& last=l->strokes().back();
-    surfaceEdit_=SurfaceEditing{std::move(*base),*last.surface,last.selection,surfaceStyle_};
-    surfaceStyle_=last.surface->style;paintTool_=PaintTool::Surface;return true;
+    surfaceEdit_=SurfaceEditing{std::move(*base),*last.surface,last.selection,surfaceStyle_,surfaceGeometry_};
+    surfaceGeometry_=surfaceGeometryFromAxis(last.surface->start,last.surface->end,surfaceGeometry_.precise);surfaceStyle_=last.surface->style;paintTool_=PaintTool::Surface;return true;
 }
 void EditorSession::cancelSurfaceEdit(){
     if(!surfaceEdit_)return;
-    pendingShape_.reset();surfaceStyle_=std::move(surfaceEdit_->previousStyle);surfaceEdit_.reset();
+    pendingShape_.reset();surfaceStyle_=std::move(surfaceEdit_->previousStyle);surfaceGeometry_=surfaceEdit_->previousGeometry;surfaceEdit_.reset();
 }
 bool EditorSession::applySurfaceEdit(){
     if(!surfaceEdit_||strokeActive())return false;
@@ -379,6 +449,7 @@ Point EditorSession::constrain(Point p,Point anchor,bool directional)const{
 std::vector<Point> EditorSession::shapePreview()const{
     if(!pendingShape_)return surfaceEdit_?std::vector<Point>{surfaceEdit_->paint.start,surfaceEdit_->paint.end}:std::vector<Point>{};
     if(paintTool_==PaintTool::Lasso){auto path=lassoPath_;if(path.size()>1)path.push_back(path.front());return path;}
+    if(paintTool_==PaintTool::Surface)return {pendingShape_->start,pendingShape_->end};
     if(pendingShape_->currentTransform)return transformOutline(*pendingShape_->selection,*pendingShape_->currentTransform);
     return shapePath(paintTool_==PaintTool::SelectRectangle?PaintTool::Rectangle:paintTool_==PaintTool::Surface?PaintTool::Line:paintTool_,pendingShape_->start,pendingShape_->end);
 }
@@ -393,7 +464,10 @@ bool EditorSession::beginStroke(Rect viewport,int x,int y,float pressure){
     if(paintTool_==PaintTool::Lasso)lassoPath_={p};
     if(paintTool_!=PaintTool::Freehand){
         pendingShape_=PendingShape{normalizeBrush(brush_),p,p,selection_};
-        if(paintTool_==PaintTool::Surface){pendingShape_->surface=surfaceStyle_;if(surfaceEdit_)pendingShape_->selection=surfaceEdit_->selection;}
+        if(paintTool_==PaintTool::Surface){
+            pendingShape_->surface=surfaceStyle_;if(surfaceEdit_)pendingShape_->selection=surfaceEdit_->selection;
+            if(surfaceGeometry_.precise)pendingShape_->end=surfaceEndpoint(p,surfaceGeometry_);
+        }
         return true;
     }
     auto& target=layer();target.beginStroke(brush_,p,selection_,symmetry());strokeLayer_=&target;
@@ -459,6 +533,8 @@ void EditorSession::appendStroke(Rect viewport,int x,int y,float pressure){
                 t.dy=std::clamp(t.dy+std::round(shape.end.y-shape.start.y),-8192.f,8192.f);
             }
             shape.currentTransform=t;
+        }else if(paintTool_==PaintTool::Surface&&surfaceGeometry_.precise){
+            auto p=point(viewport,x,y,pressure);shape.start=constrain(p,p,false);shape.end=surfaceEndpoint(shape.start,surfaceGeometry_);
         }else{
             shape.end=point(viewport,x,y,pressure);
             if(paintTool_==PaintTool::Lasso)appendLasso(shape.end);
@@ -501,6 +577,7 @@ void EditorSession::endStroke(){
         }else if(paintTool_==PaintTool::Surface){
             auto shape=std::move(*pendingShape_);pendingShape_.reset();
             if(std::hypot(shape.end.x-shape.start.x,shape.end.y-shape.start.y)>=.01f){
+                if(!surfaceGeometry_.precise)surfaceGeometry_=surfaceGeometryFromAxis(shape.start,shape.end);
                 if(surfaceEdit_){surfaceEdit_->paint.start=shape.start;surfaceEdit_->paint.end=shape.end;}
                 else if(engine_.edit(category_).paintSurface(channel_,*shape.surface,shape.start,shape.end,std::move(shape.selection)))markDirty();
             }

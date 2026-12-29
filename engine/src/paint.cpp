@@ -108,7 +108,7 @@ Pixel mixSurface(Pixel first,Pixel second,float t){
     return {c(first.r,second.r),c(first.g,second.g),c(first.b,second.b),byte(total)};
 }
 SurfaceStyle checkedSurfaceStyle(SurfaceStyle s){
-    if(s.mode<SurfaceMode::Linear||s.mode>SurfaceMode::ImagePattern|| (s.mode==SurfaceMode::ImagePattern&&!s.image.get()))
+    if(s.mode<SurfaceMode::Linear||s.mode>SurfaceMode::Knit|| (s.mode==SurfaceMode::ImagePattern&&!s.image.get()))
         throw std::invalid_argument("invalid surface style");
     if(s.mode!=SurfaceMode::ImagePattern)s.image={};
     s.opacity=unit(s.opacity);return s;
@@ -126,6 +126,10 @@ struct SurfaceSampler{
         float q=phase(u/period)*period;
         float d=q<period*.5f?std::min(q,period*.5f-q):-std::min(q-period*.5f,period-q);
         return std::clamp(.5f-d,0.f,1.f);
+    }
+    static float thread(float x,float period){
+        // Continuous fractional thread profile, suitable for repeating cloth.
+        float q=phase(x/period);return 1-std::abs(2*q-1);
     }
     static Pixel tiled(const Image& image,float u,float v){
         float x=phase(u)*image.width()-.5f,y=phase(v)*image.height()-.5f;
@@ -152,6 +156,19 @@ struct SurfaceSampler{
             case SurfaceMode::ImagePattern:{
                 const auto& image=*style.image.get();
                 return tiled(image,u/cell,v/std::max(1.f,cell*image.height()/image.width()));
+            }
+            case SurfaceMode::Woven:{
+                float a=bands(u,2*cell),b=bands(v,2*cell),overUnder=a+b-2*a*b;
+                t=.12f+.76f*((1-overUnder)*thread(u,cell)+overUnder*thread(v,cell));break;
+            }
+            case SurfaceMode::Twill:{
+                float diagonal=bands(u-v,cell*2);
+                t=.10f+.62f*diagonal+.25f*thread(v,cell);break;
+            }
+            case SurfaceMode::Knit:{
+                float row=phase(v/cell),column=phase((u+cell*.5f*std::floor(v/cell))/cell);
+                float stitch=std::abs(std::abs(column-.5f)*2-(row*.8f+.1f));
+                t=1-std::clamp((.23f-stitch)*cell,0.f,1.f);break;
             }
         }
         return mixSurface(style.first,style.second,t);
@@ -442,6 +459,12 @@ Point checkedPoint(Point p,int width,int height){
         throw std::invalid_argument("point outside canvas");
     p.pressure=unit(p.pressure);return p;
 }
+Point checkedSurfaceEnd(Point start,Point end){
+    if(!std::isfinite(end.x)||!std::isfinite(end.y)||
+       std::hypot(end.x-start.x,end.y-start.y)>maxSurfaceLength+.01f)
+        throw std::invalid_argument("surface axis outside allowed length");
+    end.pressure=unit(end.pressure);return end;
+}
 void validate(Stroke& s,int width,int height){
     s.brush=checkedBrush(s.brush);
     if(s.symmetry){
@@ -458,7 +481,7 @@ void validate(Stroke& s,int width,int height){
             throw std::invalid_argument("invalid surface operation");
         if(static_cast<std::uint64_t>(p.area.width())*p.area.height()>16*1024*1024)
             throw std::length_error("surface area exceeds 16 million pixels");
-        p.style=checkedSurfaceStyle(p.style);p.start=checkedPoint(p.start,width,height);p.end=checkedPoint(p.end,width,height);
+        p.style=checkedSurfaceStyle(p.style);p.start=checkedPoint(p.start,width,height);p.end=checkedSurfaceEnd(p.start,p.end);
         if(std::hypot(p.end.x-p.start.x,p.end.y-p.start.y)<.01f)throw std::invalid_argument("surface direction is empty");
         return;
     }
@@ -571,12 +594,29 @@ Brush makeBrushPreset(std::string_view id,Pixel color){
     throw std::invalid_argument("unknown brush preset");
 }
 
+SurfaceStyle normalizeSurfaceStyle(SurfaceStyle style){return checkedSurfaceStyle(std::move(style));}
+SurfaceGeometry normalizeSurfaceGeometry(SurfaceGeometry geometry){
+    if(!std::isfinite(geometry.angle)||!std::isfinite(geometry.length)||geometry.length<.01f||geometry.length>maxSurfaceLength)
+        throw std::invalid_argument("invalid material scale or angle");
+    geometry.angle=std::fmod(geometry.angle,360.f);if(geometry.angle<0)geometry.angle+=360.f;
+    return geometry;
+}
+Point surfaceEndpoint(Point origin,SurfaceGeometry geometry){
+    auto g=normalizeSurfaceGeometry(geometry);
+    constexpr double radians=3.14159265358979323846/180;
+    double a=g.angle*radians;
+    return {origin.x+static_cast<float>(g.length*std::cos(a)),origin.y+static_cast<float>(g.length*std::sin(a)),1};
+}
+SurfaceGeometry surfaceGeometryFromAxis(Point start,Point end,bool precise){
+    float dx=end.x-start.x,dy=end.y-start.y;
+    return normalizeSurfaceGeometry({std::clamp(std::hypot(dx,dy),.01f,maxSurfaceLength),std::atan2(dy,dx)*57.295779513f,precise});
+}
 Image surfacePreview(const SurfaceStyle& style,int width,int height){
     if(width<1||height<1||width>512||height>512)throw std::invalid_argument("invalid surface swatch size");
     auto s=checkedSurfaceStyle(style);Image image(width,height);
     Point a{.0f,height*.5f,1},b{static_cast<float>(width),height*.5f,1};
     if(s.mode==SurfaceMode::Radial){a.x=width*.5f;b.x=a.x+std::min(width,height)*.5f;}
-    else if(s.mode>=SurfaceMode::Stripes)b.x=std::max(4.f,height*.5f);
+    else if(s.mode>=SurfaceMode::Stripes)b.x=std::max(4.f,height*(s.mode>=SurfaceMode::Woven?.18f:.5f));
     SurfaceSampler sample(s,a,b);
     for(int y=0;y<height;++y)for(int x=0;x<width;++x){auto p=sample(x+.5f,y+.5f);p.a=byte(f(p.a)*s.opacity);image.at(x,y)=p.a?p:Pixel{};}
     return image;
@@ -1397,7 +1437,7 @@ bool Piece::paintSurface(Channel channel,SurfaceStyle style,Point start,Point en
     auto current=layers_.find(channel);
     if(current!=layers_.end()&&(!current->second.visible()||current->second.strokeActive()))return false;
     style=checkedSurfaceStyle(std::move(style));
-    start=checkedPoint(start,source_.width(),source_.height());end=checkedPoint(end,source_.width(),source_.height());
+    start=checkedPoint(start,source_.width(),source_.height());end=checkedSurfaceEnd(start,end);
     if(!style.opacity||(style.mode!=SurfaceMode::ImagePattern&&!style.first.a&&!style.second.a)||
        sourceBounds_.empty()||std::hypot(end.x-start.x,end.y-start.y)<.01f)return false;
     if(selection&&(selection->width()!=source_.width()||selection->height()!=source_.height()))

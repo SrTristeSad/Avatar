@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 26, 0.26.0)
+# Avatar Studio Native — núcleo C++ (etapa 27, 0.27.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -967,10 +967,39 @@ com uma mesa digitalizadora e driver Windows Ink.
   antigas). A base de edição é temporária e pode consumir memória extra;
   seu tamanho não aparece nas estatísticas dos caches.
 
+## Etapa 27 — Biblioteca de materiais e precisão
+
+- O novo painel **Materiais / precisão** permite selecionar oito materiais
+  prontos (gradiente de sombra, luz radial, listras, xadrez, pontos, algodão,
+  sarja e tricô), criar materiais personalizados e editar a última aplicação.
+- A biblioteca de materiais personalizados é independente dos projetos.
+  Salva nome, tipo, cores, opacidade, escala, ângulo e o PNG compartilhado
+  incorporado; o arquivo original não é necessário após salvar o material.
+  Limites: 64 materiais, PNG de até 512 × 512 px e 8 MiB de pixels
+  de imagens distintas. A importação substitui os materiais personalizados
+  após validar o arquivo; os oito materiais prontos permanecem disponíveis.
+- Na Win32, a biblioteca local usa
+  `%LOCALAPPDATA%/AvatarStudio/materials.avmaterial`. Também é possível
+  importar e exportar arquivos `.avmaterial` para outros computadores.
+- Os controles de escala (comprimento do eixo em pixels nativos) e ângulo
+  (graus) podem ser usados no modo preciso: clicar posiciona a origem,
+  arrastar move a origem sem alterar a escala e o ângulo. No modo livre,
+  o arraste define o eixo. **Definir** atualiza os parâmetros e, durante
+  a edição da última aplicação, atualiza o rascunho. O extremo do eixo
+  pode ultrapassar a tela, até 16384 px de comprimento; a origem permanece
+  dentro dela. Padrões repetidos têm período mínimo efetivo de 4 px.
+- Três novos padrões procedurais de tecido, algodão, sarja e tricô, funcionam
+  com o compositor, máscaras, seleção, prévia e histórico existentes.
+  São texturas estilizadas, não uma simulação física de tecido.
+- O formato `avatar-native-12` é gravado quando há novos padrões de tecido
+  ou eixos de material que terminam fora da tela. Projetos que não usam
+  esses recursos conservam o formato anterior aplicável. A leitura das
+  versões anteriores permanece disponível.
+
 ## Próximas migrações
 
-1. Biblioteca de materiais personalizados, controles precisos de escala e
-   ângulo e acabamentos específicos de tecidos.
+1. Refinar aplicações localizadas em roupas, seleção de regiões por cor e
+   acabamentos de contornos e costuras.
 2. Refinar a composição e prévia durante traços, validar com acervo real
    e mesa digitalizadora; avaliar componentes adicionais do Krita.
 
@@ -980,4 +1009,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 25 passou no CI; a etapa 26 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 26 passou no CI; a etapa 27 requer nova compilação e validação visual.

@@ -146,13 +146,20 @@ struct RasterPatch {
     std::shared_ptr<const Image> image;
     int x{},y{};
 };
-enum class SurfaceMode { Linear, Radial, Stripes, Checker, Dots, ImagePattern };
+enum class SurfaceMode { Linear, Radial, Stripes, Checker, Dots, ImagePattern, Woven, Twill, Knit };
+inline constexpr float maxSurfaceLength=16384.f;
 struct SurfaceStyle {
     SurfaceMode mode{SurfaceMode::Linear};
     Pixel first{0,0,0,255},second{0,0,0,0};
     float opacity{1};
     BrushImage image{};
 };
+// Normalize settings independently of the project/history.
+SurfaceStyle normalizeSurfaceStyle(SurfaceStyle style);
+struct SurfaceGeometry {float length{64},angle{};bool precise{};}; // Degrees clockwise, native pixels.
+SurfaceGeometry normalizeSurfaceGeometry(SurfaceGeometry geometry);
+Point surfaceEndpoint(Point origin,SurfaceGeometry geometry);
+SurfaceGeometry surfaceGeometryFromAxis(Point start,Point end,bool precise=false);
 struct SurfacePaint {
     SurfaceStyle style;
     Point start,end;

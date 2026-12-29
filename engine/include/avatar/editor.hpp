@@ -35,6 +35,10 @@ struct DrawingAssist {
     bool showGuides{true},verticalSymmetry{},horizontalSymmetry{};
     float axisX{.5f},axisY{.5f}; // Fractions of native canvas size.
 };
+struct SurfacePreset {std::string name;SurfaceStyle style;SurfaceGeometry geometry;};
+inline constexpr std::size_t maxCustomMaterials=64,maxMaterialImageBytes=8*1024*1024;
+std::span<const SurfacePreset> builtInSurfacePresets();
+
 // Geometric tools produce ordinary editable strokes in native pixel coordinates.
 std::vector<Point> shapePath(PaintTool tool,Point start,Point end);
 
@@ -78,6 +82,15 @@ public:
     const FillOptions& fillOptions()const noexcept{return fillOptions_;}
     const SurfaceStyle& surfaceStyle()const noexcept{return surfaceStyle_;}
     void setSurfaceStyle(SurfaceStyle style);
+    SurfaceGeometry surfaceGeometry()const noexcept{return surfaceGeometry_;}
+    void setSurfaceGeometry(SurfaceGeometry geometry);
+    const std::vector<SurfacePreset>& customMaterials()const noexcept{return materials_;}
+    void useMaterialPreset(std::size_t index);
+    std::size_t saveCustomMaterial(std::string name);
+    bool removeCustomMaterial(std::size_t index);
+    void copyMaterialLibraryFrom(const EditorSession& other);
+    void saveMaterialLibrary(const std::filesystem::path& path)const;
+    void loadMaterialLibrary(const std::filesystem::path& path);
     void importSurfaceImage(const std::filesystem::path& png);
     bool canEditLastSurface()const;
     bool beginSurfaceEdit();
@@ -166,7 +179,10 @@ private:
     std::optional<StrokeSymmetry> symmetry()const;
     FillOptions fillOptions_;
     SurfaceStyle surfaceStyle_;
-    struct SurfaceEditing {SurfaceEditBase base;SurfacePaint paint;SelectionPtr selection;SurfaceStyle previousStyle;};
+    SurfaceGeometry surfaceGeometry_;
+    std::vector<SurfacePreset> materials_;
+    static void validateMaterials(std::vector<SurfacePreset>& materials);
+    struct SurfaceEditing {SurfaceEditBase base;SurfacePaint paint;SelectionPtr selection;SurfaceStyle previousStyle;SurfaceGeometry previousGeometry;};
     std::optional<SurfaceEditing> surfaceEdit_;
     SelectionMode selectionMode_{SelectionMode::Replace};
     SelectionPtr selection_;

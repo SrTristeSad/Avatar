@@ -61,6 +61,35 @@ CharacterEngine::CharacterEngine(const std::filesystem::path& root,int size):pro
             if(!catalog_.list(mode,cat).empty())s.selected[index(cat)]=1;
     }
 }
+void CharacterEngine::resetCurrentMode(){
+    CharacterState defaults;
+    for(auto cat:{Category::Body,Category::CompleteHair,Category::Eyes,Category::Brows,
+                  Category::Mouth,Category::Nose,Category::Outfit,Category::Shoes})
+        if(!catalog_.list(mode_,cat).empty())defaults.selected[index(cat)]=1;
+    std::erase_if(loaded_,[&](const auto& entry){return entry.first.mode==mode_;});
+    std::erase_if(finishes_,[&](const auto& entry){return entry.first.mode==mode_;});
+    current()=defaults;clearRenderCache();
+}
+void CharacterEngine::resetEffects(){
+    std::erase_if(loaded_,[&](const auto& entry){return entry.first.mode==mode_;});
+    std::erase_if(finishes_,[&](const auto& entry){return entry.first.mode==mode_;});
+    current().effects=Effects{};current().palette.shadowColor=Palette{}.shadowColor;
+    current().effectsEnabled=true;current().rawPreview=false;clearRenderCache();
+}
+void CharacterEngine::removeTextures(){
+    for(auto& [key,finish]:finishes_)if(key.mode==mode_)finish.textureStyle=0;
+    current().effectsEnabled=true;current().rawPreview=false;clearRenderCache();
+}
+void CharacterEngine::applyLightPreset(LightPreset preset){
+    auto& f=effects();f.angle=315;f.elevation=38;f.volume=.8f;f.warmth=0;
+    switch(preset){
+        case LightPreset::Flat:f.strength=f.gloss=f.cel=f.castStrength=0;break;
+        case LightPreset::Soft:f.strength=.65f;f.gloss=.35f;f.cel=0;f.castStrength=.40f;break;
+        case LightPreset::Cartoon:f.strength=.75f;f.gloss=.18f;f.cel=.85f;f.castStrength=.70f;break;
+        case LightPreset::Dramatic:f.strength=1;f.gloss=.58f;f.cel=.45f;f.castStrength=.85f;f.angle=220;break;
+    }
+    current().effectsEnabled=true;current().rawPreview=false;
+}
 CharacterState& CharacterEngine::current(){return states_[index(mode_)];}
 const CharacterState& CharacterEngine::state()const{return states_[index(mode_)];}
 Palette& CharacterEngine::palette(){return current().palette;}

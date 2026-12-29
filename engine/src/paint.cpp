@@ -537,7 +537,7 @@ Pixel blurred(const Raster& image,int x,int y,int dx,int dy){
 // The destination is a crop; overlay and mask retain original canvas coordinates.
 template<class Raster>
 void applyRegion(Image& image,int ox,int oy,const Raster& overlay,Blend mode,float opacity,
-                 const std::vector<std::uint8_t>& mask,float blur,Rect affected) {
+                 const std::vector<std::uint8_t>& mask,float blur,Rect affected,std::optional<Pixel> tint={}) {
     opacity=unit(opacity);
     const int dx=static_cast<int>(std::lround(blur*.018f*overlay.width())),dy=static_cast<int>(std::lround(blur*.018f*overlay.height()));
     if(affected.empty())return;
@@ -548,7 +548,9 @@ void applyRegion(Image& image,int ox,int oy,const Raster& overlay,Blend mode,flo
         auto i=static_cast<std::size_t>(y)*overlay.width()+x;
         auto& p=image.data()[static_cast<std::size_t>(y-oy)*image.width()+x-ox];
         if(!p.a||(!mask.empty()&&!mask[i]))continue;
-        p=clipped(p,dx||dy?blurred(overlay,x,y,dx,dy):overlay.at(x,y),
+        auto sample=dx||dy?blurred(overlay,x,y,dx,dy):overlay.at(x,y);
+        if(tint){sample.r=tint->r;sample.g=tint->g;sample.b=tint->b;}
+        p=clipped(p,sample,
                   opacity*(mask.empty()?1.f:f(mask[i])),mode);
     }
 }
@@ -1056,6 +1058,14 @@ Pixel Layer::pixelAt(int x,int y)const{
 }
 std::size_t Layer::allocatedRasterBytes()const noexcept{return raster_.allocatedBytes();}
 void Layer::changed() noexcept{revision_=avatar::revision();}
+void Layer::setTint(std::optional<Pixel> color)noexcept{
+    if(color)color->a=255;
+    if(tint_!=color){tint_=color;changed();}
+}
+void Layer::clearPainting(){
+    cancelStroke();history_.clear();redo_.clear();historyCache_.clear();historyBytes_=0;
+    committedPoints_=committedFillSpans_=0;raster_.clear();affected_={};activeBefore_={};changed();
+}
 void Layer::setOpacity(float value){value=unit(value);if(opacity_!=value){opacity_=value;changed();}}
 void Layer::setBlur(float value){value=unit(value);if(blur_!=value){blur_=value;changed();}}
 void Layer::setBlend(Blend value) noexcept{if(blend_!=value){blend_=value;changed();}}
@@ -1542,10 +1552,10 @@ Image Piece::renderRegion(const Image& recolored,int ox,int oy) const{
             if(layer.blur()==0){
                 // Disjoint tiles skip untouched gaps between distant strokes.
                 for(auto bounds:layer.raster_.tileBounds())
-                    applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,0,bounds);
+                    applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,0,bounds,layer.tint());
             }else{
                 // Read neighbouring tiles for the existing nine-sample blur.
-                applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,layer.blur(),layer.affectedBounds());
+                applyRegion(out,ox,oy,layer.raster_,layer.blend(),layer.opacity(),editableMask_,layer.blur(),layer.affectedBounds(),layer.tint());
             }
         }
     }
@@ -1611,6 +1621,7 @@ Image Piece::renderSampledRegion(const Image& recolored,int ox,int oy,int width,
                 if(painted&&nx>=bounds.x0-dx&&nx<bounds.x1+dx&&ny>=bounds.y0-dy&&ny<bounds.y1+dy){
                     auto overlay=staged?(dx||dy?blurred(*staged,nx,ny,dx,dy):staged->at(nx,ny)):
                         (dx||dy?blurred(layer->raster_,nx,ny,dx,dy):layer->raster_.at(nx,ny));
+                    if(layer&&layer->tint()){auto c=*layer->tint();overlay.r=c.r;overlay.g=c.g;overlay.b=c.b;}
                     p=clipped(p,overlay,opacity*m,blend);
                 }
             }

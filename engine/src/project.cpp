@@ -526,6 +526,7 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
             if(layer.strokeActive())throw std::logic_error("finish active stroke before saving");
             auto l=p+"layer."+std::to_string(static_cast<int>(ch));
             r[l]=value(static_cast<int>(layer.blend()))+","+value(layer.opacity())+","+value(layer.visible())+","+value(layer.blur());
+            if(layer.tint()){formatVersion=std::max(formatVersion,13);r[l]+=","+color(*layer.tint());}
             int s=0;for(const auto& stroke:layer.strokes()){
                 int requiredVersion=stroke.surface?
                      (stroke.surface->style.mode>SurfaceMode::ImagePattern||stroke.surface->end.x<0||stroke.surface->end.y<0||
@@ -540,6 +541,23 @@ void CharacterEngine::saveProject(const std::filesystem::path& destination)const
     r["format"]="avatar-native-"+value(formatVersion);
     saveRecords(destination,r);
 }
+AvatarExport CharacterEngine::exportPair(const std::filesystem::path& directory,std::string_view stem){
+    if(stem.empty()||stem.size()>80||stem.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=stem.npos)
+        throw std::invalid_argument("invalid export name");
+    if(!std::filesystem::is_directory(directory))throw std::invalid_argument("export folder does not exist");
+    if(!selected(Category::Body))throw std::runtime_error("install artwork before exporting");
+    AvatarExport pair;
+    for(int suffix=0;suffix<10000;++suffix){
+        auto name=std::string(stem)+(suffix?"_"+std::to_string(suffix):"");
+        pair={directory/(name+".png"),directory/(name+".avatar")};
+        if(!std::filesystem::exists(pair.png)&&!std::filesystem::exists(pair.project)){
+            try{saveProject(pair.project);exportPng(pair.png);}
+            catch(...){std::error_code ec;std::filesystem::remove(pair.project,ec);std::filesystem::remove(pair.png,ec);throw;}
+            return pair;
+        }
+    }
+    throw std::runtime_error("export name limit");
+}
 ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& source){
     const auto r=readRecords(source);
     ProjectLoadReport report;
@@ -549,8 +567,8 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
     next.memoryTarget_=memoryTarget_;
     auto find=[&](const std::string& k)->const std::string*{auto it=r.find(k);return it==r.end()?nullptr:&it->second;};
     auto required=[&](const std::string& k)->const std::string&{auto v=find(k);if(!v)throw std::runtime_error("missing field: "+k);return *v;};
-    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10"||*format=="avatar-native-11"||*format=="avatar-native-12")){
-        const int version=*format=="avatar-native-12"?12:*format=="avatar-native-11"?11:*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
+    if(auto format=find("format");format&&(*format=="avatar-native-1"||*format=="avatar-native-2"||*format=="avatar-native-3"||*format=="avatar-native-4"||*format=="avatar-native-5"||*format=="avatar-native-6"||*format=="avatar-native-7"||*format=="avatar-native-8"||*format=="avatar-native-9"||*format=="avatar-native-10"||*format=="avatar-native-11"||*format=="avatar-native-12"||*format=="avatar-native-13")){
+        const int version=*format=="avatar-native-13"?13:*format=="avatar-native-12"?12:*format=="avatar-native-11"?11:*format=="avatar-native-10"?10:*format=="avatar-native-9"?9:*format=="avatar-native-8"?8:*format=="avatar-native-7"?7:*format=="avatar-native-6"?6:*format=="avatar-native-5"?5:*format=="avatar-native-4"?4:*format=="avatar-native-3"?3:*format=="avatar-native-2"?2:1;
         if(number<int>(required("canvas"))!=size_)throw std::runtime_error("project canvas differs");
         next.mode_=modeFrom(number<int>(required("activeMode")));
         for(auto mode:{Mode::Portrait,Mode::WholeBody}){
@@ -665,10 +683,11 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             auto& l=next.loadEditable(rec.mode,rec.cat,rec.ordinal);
             if(rec.weave)l.piece.setWeave(*rec.weave);
             for(auto& [ch,records]:rec.layers){
-                auto h=split(records.header,',');if(h.size()!=4)throw std::runtime_error("missing layer header");
+                auto h=split(records.header,',');if(h.size()!=4&&!(version>=13&&h.size()==5))throw std::runtime_error("missing layer header");
                 auto& layer=l.piece.layer(ch);
                 layer.setBlend(blendFrom(number<int>(h[0])));layer.setOpacity(number<float>(h[1]));
                 layer.setVisible(boolean(h[2]));layer.setBlur(number<float>(h[3]));
+                if(h.size()==5)layer.setTint(pixel(h[4]));
                 int expected=1;
                 for(const auto& [n,text]:records.strokes){
                     if(n!=expected++)throw std::runtime_error("missing stroke index");
@@ -733,7 +752,7 @@ ProjectLoadReport CharacterEngine::loadProject(const std::filesystem::path& sour
             if(rec.header){auto h=split(*rec.header,',');if(h.size()!=4)throw std::runtime_error("invalid legacy layer header");col=pixel(h[0]);blend=blendFrom(number<int>(h[1]));opacity=number<float>(h[2]);blur=number<float>(h[3]);}
             auto& loaded=next.loadEditable(mode,c,id);
             auto& layer=loaded.piece.layer(ch==1?Channel::Shadow:Channel::Light);
-            layer.setBlend(blend);layer.setOpacity(opacity);layer.setBlur(blur);
+            layer.setBlend(blend);layer.setOpacity(opacity);layer.setBlur(blur);layer.setTint(col);
             for(const auto& [n,text]:rec.strokes){
                 (void)n;auto stroke=readStroke(text,true,col,size_/2000.f);
                 points+=stroke.points.size();if(++strokes>maxStrokes||points>maxPoints)throw std::runtime_error("legacy painting exceeds limits");

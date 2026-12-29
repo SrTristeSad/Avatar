@@ -37,6 +37,13 @@ Pixel rgb(std::uint32_t c){return {static_cast<std::uint8_t>(c>>16),static_cast<
 int random(std::mt19937& rng,int n){return std::uniform_int_distribution<int>(0,n-1)(rng);}
 template<std::size_t N> std::uint32_t pick(std::mt19937& rng,const std::uint32_t(&a)[N]){return a[random(rng,static_cast<int>(N))];}
 }
+std::span<const Pixel> skinTones()noexcept{
+    static const auto colors=[](){std::array<Pixel,18> a{};std::size_t i=0;
+        for(auto& row:skin)for(auto c:row)a[i++]=rgb(c);
+        return a;
+    }();
+    return colors;
+}
 void CharacterEngine::seedRandom(std::uint32_t seed){rng_.seed(seed);bags_={};}
 std::string CharacterEngine::randomColors(){
     auto& bag=bags_[mode_==Mode::Portrait?0:1];

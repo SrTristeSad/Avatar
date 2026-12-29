@@ -29,11 +29,21 @@ jobs:
         run: cmake --build build-native --config Release --parallel
       - name: Run native tests
         run: ctest --test-dir build-native -C Release --output-on-failure
+      - name: Package portable Windows editor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build-native/Release/avatar_studio.exe dist/AvatarStudio.exe
+          Copy-Item engine/PORTABLE-WINDOWS.txt dist/LEIA-ME.txt
+          Copy-Item engine/AUDITORIA.md dist/AUDITORIA.md
+          Copy-Item engine/third_party/krita/COPYING.LIB dist/COPYING.LIB
+          foreach ($dep in @("libpng", "zlib")) {
+            $license = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows-static/share/$dep/copyright"
+            if (Test-Path $license) { Copy-Item $license "dist/LICENSE-$dep.txt" }
+          }
+          Get-FileHash dist/AvatarStudio.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: Avatar-Studio-Native-Windows-x64
-          path: |
-            build-native/Release/avatar_studio.exe
-            engine/README.md
-            engine/third_party/krita/COPYING.LIB
+          path: dist/
           if-no-files-found: error

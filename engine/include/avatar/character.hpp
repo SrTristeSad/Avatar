@@ -108,6 +108,9 @@ struct ProjectLoadReport {
     bool legacy{false};
     std::vector<std::string> warnings;
 };
+enum class LightPreset { Flat, Soft, Cartoon, Dramatic };
+std::span<const Pixel> skinTones() noexcept;
+struct AvatarExport {std::filesystem::path png,project;};
 struct PaletteDraw {std::string theme;int skinGroup{};};
 struct RenderStats {
     std::uint64_t frames{},frameHits{},materialHits{},materialMisses{},paintHits{},paintMisses{},evictions{};
@@ -160,6 +163,12 @@ public:
     RenderStats renderStats() const noexcept;
     void resetRenderStats() noexcept;
     void exportPng(const std::filesystem::path& destination);
+    // Reset only the active catalogue; preserve the other mode.
+    void resetCurrentMode();
+    void resetEffects();
+    void removeTextures();
+    void applyLightPreset(LightPreset preset);
+    AvatarExport exportPair(const std::filesystem::path& directory,std::string_view stem);
     void seedRandom(std::uint32_t seed);
     PaletteDraw randomize();
     std::string randomColors();

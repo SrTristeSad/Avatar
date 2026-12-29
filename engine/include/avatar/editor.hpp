@@ -23,6 +23,12 @@ Image makeThumbnail(const Image& image,int size);
 // Platform-independent controller shared by native frontends. The window
 // supplies viewport coordinates; project strokes always use native pixels.
 enum class EyeSide { Left, Right };
+enum class PaletteField { Skin, Hair, Iris, Brow, Outfit1, Outfit2, Outfit3, Accessory, Blush, IrisRight,
+    Line, Background, HairExtra, HairExtra2, ClothWhite, Shoe1, Shoe2, Shoe3, ShoeDetail,
+    Upper1, Upper2, Upper3, Lower1, Lower2, Lower3, Shadow };
+inline constexpr int paletteFieldCount=26;
+Pixel paletteColor(const Palette& palette,PaletteField field);
+Pixel parseHexColor(std::string_view text);
 const std::array<int,38>& eyeStyleIds() noexcept;
 
 struct CanvasSample { int x{},y{};float pressure{1}; };
@@ -72,6 +78,13 @@ public:
     Pixel color(unsigned slot)const;
     void setColor(unsigned slot,Pixel color);
     bool canPaint()const;
+    void setPaletteColor(PaletteField field,Pixel color);
+    void resetAvatar();
+    void resetEffects();
+    bool clearLayerPainting();
+    std::optional<Pixel> layerTint()const;
+    void setLayerTint(std::optional<Pixel> value);
+    AvatarExport exportPair(const std::filesystem::path& directory,std::string_view stem);
     PaintTool paintTool()const noexcept{return paintTool_;}
     void setPaintTool(PaintTool tool);
     bool strokeActive()const noexcept{return strokeLayer_!=nullptr||pendingShape_.has_value();}

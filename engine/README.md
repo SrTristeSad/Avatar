@@ -1,4 +1,4 @@
-# Avatar Studio Native — núcleo C++ (etapa 27, 0.27.0)
+# Avatar Studio Native — núcleo C++ (etapa 28, 0.28.0)
 
 Bibliotecas raster e de composição C++20, sem Lua, Qt, GPU ou WebView.
 A interface Win32 nativa chama diretamente as bibliotecas C++.
@@ -996,12 +996,30 @@ com uma mesa digitalizadora e driver Windows Ink.
   esses recursos conservam o formato anterior aplicável. A leitura das
   versões anteriores permanece disponível.
 
-## Próximas migrações
+## Etapa 28 — Auditoria de migração e entrega portátil
 
-1. Refinar aplicações localizadas em roupas, seleção de regiões por cor e
-   acabamentos de contornos e costuras.
-2. Refinar a composição e prévia durante traços, validar com acervo real
-   e mesa digitalizadora; avaliar componentes adicionais do Krita.
+A prioridade é concluir a migração das ferramentas existentes em Lua 1.6;
+não foi acrescentado um novo tipo de pincel, acabamento ou ferramenta.
+A auditoria, escopo, testes e limitações estão em [AUDITORIA.md](AUDITORIA.md).
+
+- Aba Cores com os 26 campos autorais, edição HEX, seletor e 18 tons de pele.
+- Presets Plano, Suave, Cartoon e Dramático; restauração dos efeitos;
+  reinício separado por catálogo; cor e ordenação das sobrancelhas;
+  remoção de texturas automáticas; nomes específicos das texturas.
+- Limpeza do canal e cor uniforme de sombra/luz, sem destruir os traços;
+  formato nativo 13 somente quando a cor uniforme está definida.
+- Exportação junta PNG transparente ou com fundo e projeto nativo
+  `.avatar` (textual, aceita importação dos TXT legados), com sufixos para
+  nomes já existentes, pasta persistente e restauração da última exportação.
+- O CI cria um ZIP portátil com o executável na raiz; o teste
+  `avatar_win32_ui_smoke` cria uma janela Win32 com artes sintéticas e
+  aciona controles, eventos de mouse, undo/redo e exportação.
+- O legado Lua e seus arquivos não são alterados. Veja
+  [PORTABLE-WINDOWS.txt](PORTABLE-WINDOWS.txt) para instalação.
+
+Validação pendente fora do CI: comparar visualmente ambos os editores com
+as artes privadas, verificar drivers de mesa digitalizadora e executar no
+Windows 10 real. Não iniciar novas funcionalidades nesta fase.
 
 Limitações: o raster integral só é materializado mediante a API raster();
 originais de peças editadas ficam residentes e o undo de operações fora
@@ -1009,4 +1027,4 @@ do cache ainda reproduz os traços restantes. Os caches não são um limite
 da memória total do processo.
 O projeto usa testes sintéticos; a equivalência dos shaders com as artes
 privadas e o desempenho no Windows precisam de validação. O motor completo
-de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 26 passou no CI; a etapa 27 requer nova compilação e validação visual.
+de pincéis do Krita ainda não foi integrado; o build MSVC/Win32 da etapa 27 passou no CI; a etapa 28 requer nova compilação e validação visual com o acervo autoral.

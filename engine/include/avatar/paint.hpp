@@ -251,6 +251,10 @@ class Layer {
 public:
     Layer(int width, int height, Blend blend);
     void setOpacity(float value);
+    // Optional whole-channel mask color. Does not modify stored strokes.
+    void setTint(std::optional<Pixel> color) noexcept;
+    const std::optional<Pixel>& tint()const noexcept{return tint_;}
+    void clearPainting();
     void setBlur(float value);
     float blur() const noexcept {return blur_;}
     float opacity() const noexcept { return opacity_; }
@@ -316,6 +320,7 @@ private:
     Blend blend_;
     float opacity_{1},blur_{0};
     bool visible_{true};
+    std::optional<Pixel> tint_;
     std::vector<Stroke> history_, redo_;
     std::optional<Stroke> active_;
     std::map<std::size_t,CachedDelta> historyCache_;

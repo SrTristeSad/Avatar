@@ -185,6 +185,61 @@ void EditorSession::setColor(unsigned slot,Pixel c){
     if(category_==Category::Eyes&&slot==1)engine_.eyes().heterochromia=true;
     markDirty();
 }
+namespace {
+template<class P> auto& fullPaletteSlot(P& p,PaletteField f){
+    switch(f){
+        case PaletteField::Skin:return p.skin;case PaletteField::Hair:return p.hair;
+        case PaletteField::Iris:return p.iris;case PaletteField::Brow:return p.brow;
+        case PaletteField::Outfit1:return p.outfit.primary;case PaletteField::Outfit2:return p.outfit.secondary;case PaletteField::Outfit3:return p.outfit.third;
+        case PaletteField::Accessory:return p.accessory;case PaletteField::Blush:return p.blushColor;case PaletteField::IrisRight:return p.irisRight;
+        case PaletteField::Line:return p.lineColor;case PaletteField::Background:return p.background;
+        case PaletteField::HairExtra:return p.hairExtra;case PaletteField::HairExtra2:return p.hairExtra2;case PaletteField::ClothWhite:return p.clothWhite;
+        case PaletteField::Shoe1:return p.shoe.primary;case PaletteField::Shoe2:return p.shoe.secondary;case PaletteField::Shoe3:return p.shoe.third;
+        case PaletteField::ShoeDetail:return p.shoeDetail;
+        case PaletteField::Upper1:return p.upper.primary;case PaletteField::Upper2:return p.upper.secondary;case PaletteField::Upper3:return p.upper.third;
+        case PaletteField::Lower1:return p.lower.primary;case PaletteField::Lower2:return p.lower.secondary;case PaletteField::Lower3:return p.lower.third;
+        case PaletteField::Shadow:return p.shadowColor;
+    }
+    throw std::out_of_range("unknown palette field");
+}
+}
+Pixel paletteColor(const Palette& p,PaletteField field){return fullPaletteSlot(p,field);}
+Pixel parseHexColor(std::string_view value){
+    if(!value.empty()&&value.front()=='#')value.remove_prefix(1);
+    if(value.size()!=6)throw std::invalid_argument("HEX requires six digits");
+    unsigned rgb=0;
+    for(char c:value){unsigned digit;
+        if(c>='0'&&c<='9')digit=c-'0';else if(c>='a'&&c<='f')digit=c-'a'+10;
+        else if(c>='A'&&c<='F')digit=c-'A'+10;else throw std::invalid_argument("invalid HEX color");
+        rgb=rgb*16+digit;
+    }
+    return {static_cast<std::uint8_t>(rgb>>16),static_cast<std::uint8_t>(rgb>>8),static_cast<std::uint8_t>(rgb),255};
+}
+void EditorSession::setPaletteColor(PaletteField field,Pixel color){
+    cancelStroke();color.a=255;fullPaletteSlot(engine_.palette(),field)=color;
+    switch(field){
+        case PaletteField::Brow:engine_.palette().linkBrows=false;break;
+        case PaletteField::IrisRight:engine_.eyes().heterochromia=true;break;
+        case PaletteField::Background:engine_.setBackground(true);break;
+        case PaletteField::Line:engine_.effects().lineMode=1;engine_.setEffectsEnabled(true);engine_.setRawPreview(false);break;
+        case PaletteField::Blush:if(engine_.effects().blush==0)engine_.effects().blush=.65f;engine_.setEffectsEnabled(true);engine_.setRawPreview(false);break;
+        case PaletteField::Shadow:{auto& f=engine_.effects();if(f.strength==0&&f.cel==0&&f.castStrength==0)f.cel=.65f;
+            engine_.setEffectsEnabled(true);engine_.setRawPreview(false);break;}
+        default:break;
+    }
+    markDirty();
+}
+void EditorSession::resetAvatar(){cancelStroke();selection_.reset();engine_.resetCurrentMode();markDirty();}
+void EditorSession::resetEffects(){cancelStroke();selection_.reset();engine_.resetEffects();markDirty();}
+bool EditorSession::clearLayerPainting(){
+    cancelStroke();auto p=existingLayer();if(!p||(!p->canUndo()&&!p->canRedo()))return false;
+    layer().clearPainting();markDirty();return true;
+}
+std::optional<Pixel> EditorSession::layerTint()const{auto p=existingLayer();return p?p->tint():std::optional<Pixel>{};}
+void EditorSession::setLayerTint(std::optional<Pixel> value){cancelStroke();layer().setTint(value);markDirty();}
+AvatarExport EditorSession::exportPair(const std::filesystem::path& directory,std::string_view stem){
+    endStroke();cancelSurfaceEdit();return engine_.exportPair(directory,stem);
+}
 bool EditorSession::canPaint()const{
     if(!engine_.selected(category_))return false;
     switch(category_){case Category::Eyes:case Category::Brows:case Category::Mouth:case Category::Nose:return false;default:return true;}
@@ -667,12 +722,20 @@ void EditorSession::setEyeStyle(EyeSide side,int style){
     if(style<0||style>38)throw std::out_of_range("invalid iris model");
     cancelStroke();
     auto& e=engine_.eyes();
-    if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}else e.style=style;
+    bool changedStyle=(side==EyeSide::Right?e.rightStyle:e.style)!=style;
+    if(side==EyeSide::Right){e.rightStyle=style;e.heterochromia=true;}
+    else{e.style=style;if(!e.heterochromia)e.rightStyle=style;}
+    engine_.setRawPreview(false);
     // Shapes 1–3 have one or both eyes closed. Model 4 has both open.
     int shape=engine_.selected(Category::Eyes);
-    bool closed=shape==1||(side==EyeSide::Left&&shape==2)||(side==EyeSide::Right&&shape==3);
-    if(closed&&engine_.catalog().list(engine_.mode(),Category::Eyes).size()>=4)
-        engine_.select(Category::Eyes,4);
+    bool closed=shape<=1||(side==EyeSide::Left&&shape==2)||(side==EyeSide::Right&&shape==3);
+    int count=static_cast<int>(engine_.catalog().list(engine_.mode(),Category::Eyes).size());
+    if(closed&&count>=2)engine_.select(Category::Eyes,std::min(count,4));
+    if(changedStyle&&style>=30){
+        static constexpr std::array<std::uint32_t,9> suggested{0xC9273C,0xB8223F,0xD33F48,0xAB94D1,0xDFDEED,0x71C8EF,0xEDB142,0xD96A35,0xE9C766};
+        auto c=suggested[style-30];auto value=Pixel{static_cast<std::uint8_t>(c>>16),static_cast<std::uint8_t>(c>>8),static_cast<std::uint8_t>(c),255};
+        if(side==EyeSide::Right)engine_.palette().irisRight=value;else engine_.palette().iris=value;
+    }
     markDirty();
 }
 void EditorSession::setEyeColor(EyeSide side,Pixel value){
@@ -691,7 +754,7 @@ void EditorSession::setEyeShine(float value){
     cancelStroke();engine_.eyes().shine=value;markDirty();
 }
 void EditorSession::resetEyes(){
-    cancelStroke();engine_.eyes()=EyeSettings{};
+    cancelStroke();engine_.eyes()=EyeSettings{};engine_.effects().lineEyes=false;
     auto& p=engine_.palette();p.iris=Palette{}.iris;p.irisRight=Palette{}.irisRight;
     markDirty();
 }

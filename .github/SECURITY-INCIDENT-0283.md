@@ -75,3 +75,19 @@ pacote foi liberado. Não houve alteração das configurações de proteção.
 aplicável aos arquivos, além da investigação oficial da classificação.
 Os testes de integração em Windows Server 2022 não substituem um teste
 interativo do aplicativo em Windows 10.
+
+## Inspeção estática local do arquivo histórico
+
+Sem executar o EXE, foi confirmada a identidade SHA-256 do original acima.
+O ZIP histórico possui SHA-256
+`16a1c53cf08f0086cf97d7338f4468503b869b1ca4048eaa4d3232acf35919ff`;
+a verificação de integridade ZIP passou e o EXE contido é idêntico ao
+EXE avulso. A estrutura do binário é PE32+ x64, subsistema GUI, sem
+assinatura Authenticode e sem bytes adicionais após a última seção.
+A revisão estática limitada das importações e seções não comprova ausência
+de comportamento malicioso. Não houve execução do arquivo.
+
+O fluxo independente ClamAV foi ajustado para usar a configuração padrão da
+distribuição e aguardar bases oficiais atualizadas; qualquer ausência de
+base, erro ou detecção falha a inspeção. Não interfere no bloqueio Defender
+nem libera artefatos. Não houve mudança no código do aplicativo.
